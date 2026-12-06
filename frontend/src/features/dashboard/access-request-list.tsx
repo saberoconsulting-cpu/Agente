@@ -25,7 +25,7 @@ type Props = {
 };
 
 const indicators = [
-  { status: 'pending', label: 'Por revisar', description: 'Solicitudes pendientes de revisión', Icon: Clock3 },
+  { status: 'pending', label: 'Pendientes de pago', description: 'Solicitudes pendientes de confirmación de Izipay', Icon: Clock3 },
   { status: 'approved', label: 'Por habilitar', description: 'Aprobadas, pendientes de acceso', Icon: ShieldCheck },
   { status: 'active', label: 'Habilitadas', description: 'Empresas con acceso concedido', Icon: CheckCircle2 },
 ];

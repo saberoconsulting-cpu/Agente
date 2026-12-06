@@ -18,6 +18,8 @@ try {
   if(!company||!['localhost','127.0.0.1'].includes(new URL(decrypt(company.encrypted_connection,admin.PLATFORM_ENCRYPTION_KEY)).hostname))throw new Error('Prepared local demonstration company required');
   tenant=await registry.database(company);
   for(let index=0;index<ids.length;index++)await registry.control.query('insert into platform_access_requests(id,business_name,contact_name,email,phone,origin_company_id,password_hash) values($1,$2,$3,$4,$5,$6,$7)',[ids[index],`Revisión ${key} ${index}`,'Contacto de prueba',index?`reject-${email}`:email,'+14165550123',env.COMPANY_ID,registrationHash]);
+  await registry.control.query(
+    "UPDATE platform_access_requests SET status='approved',payment_reference='FIXTURE-LEGACY' WHERE id=$1",[ids[0]]);
   browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const login=await context.request.post('http://127.0.0.1:5173/api/v1/auth/login',{data:{email:env.ADMIN_EMAIL,password:env.ADMIN_PASSWORD}});if(!login.ok())throw new Error('Admin login failed');
@@ -38,11 +40,8 @@ try {
   await page.getByRole('button',{name:`${fromCompanies?'Validar ':''}Revisión ${key} 0`,exact:true}).click();
   await page.getByRole('dialog',{name:'Validar empresa',exact:true}).waitFor();
   await page.getByRole('heading',{name:`Revisión ${key} 0`,exact:true}).waitFor();
-  await page.getByLabel('Referencia del pago').fill('PRUEBA-LOCAL-SIN-COBRO');
-  if(await page.getByRole('button',{name:'Aprobar y notificar',exact:true}).isEnabled())throw new Error('Payment checkbox was bypassed');
-  await page.getByRole('checkbox').check();
+  await page.getByText('Referencia de pago',{exact:true}).waitFor();
   await page.screenshot({path:new URL('solicitud-revision-elegante.png',output).pathname.slice(1),fullPage:true});
-  await page.getByRole('button',{name:'Aprobar y notificar',exact:true}).click();
   await page.getByRole('button',{name:'Habilitar acceso y notificar',exact:true}).waitFor();
   await page.getByLabel('Empresa',{exact:true}).selectOption('solicitud-demo');
   if(await page.getByRole('dialog').locator('input[type=password]').count())throw new Error('Administrator is still asked for a password');
@@ -51,7 +50,7 @@ try {
   const user=(await tenant.query('select id,company_id,role,password_hash from agent.admin_users where email=$1',[email])).rows[0];
   if(user?.company_id!=='solicitud-demo'||user.role!=='owner'||!verifyPassword(password,user.password_hash))throw new Error('Company activation failed');
   const notices=(await registry.control.query('select decision,status,payload from platform_access_notifications where request_id=$1 order by created_at',[ids[0]])).rows;
-  if(notices.length!==2||notices.some(item=>item.status!=='skipped'))throw new Error('Approval/activation notifications not durably recorded or test addresses sent');
+  if(notices.length!==1||notices.some(item=>item.status!=='skipped'))throw new Error('Activation notifications not durably recorded or test addresses sent');
   if(JSON.stringify(notices).includes(password)||JSON.stringify(notices).includes('password_hash'))throw new Error('Credentials leaked into notification queue');
   await page.getByRole('button',{name:'Todas las solicitudes',exact:true}).click();
   await page.getByRole('button',{name:`${fromCompanies?'Validar ':''}Revisión ${key} 1`,exact:true}).click();
@@ -69,7 +68,7 @@ try {
     console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('main *')).filter(element=>element.getBoundingClientRect().right>innerWidth).slice(0,10).map(element=>({tag:element.tagName,classes:element.className,width:element.getBoundingClientRect().width}))));
     throw new Error('Mobile review overflow');
   }
-  console.log('Review UI OK: company click, payment approval, separate company activation, rejection reason, persistent notifications, fixture mail suppression and mobile layout. No real email sent.');
+  console.log('Review UI OK: company click, legacy payment reference, separate company activation, rejection reason, persistent notifications, fixture mail suppression and mobile layout. No real email sent.');
 } finally {
   if(browser)await browser.close();
   if(tenant){await tenant.query('delete from platform.agent_access_activations where request_id=any($1::uuid[])',[ids]);await tenant.query('delete from agent.admin_users where email=$1',[email]);}

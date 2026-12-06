@@ -9,6 +9,7 @@ export type UpdateAgentSettingsInput = {
   llm_model?: string;
   system_rules?: string;
   scheduling_enabled?: boolean;
+  catalog_enabled?: boolean;
 };
 
 export type UpsertServiceInput = {
@@ -67,7 +68,7 @@ export class AgentSettingsService {
 
     return {
       company_id: companyId,
-      settings: settingsRows[0] ? { ...settingsRows[0], scheduling_enabled: policies.rows.some(policy => policy.policy_key === 'scheduling_enabled' && policy.active && policy.policy_text === 'true') } : null,
+      settings: settingsRows[0] ? { ...settingsRows[0], scheduling_enabled: policies.rows.some(policy => policy.policy_key === 'scheduling_enabled' && policy.active && policy.policy_text === 'true'), catalog_enabled: policies.rows.some(policy => policy.policy_key === 'catalog_enabled' && policy.active && policy.policy_text === 'true') } : null,
       policies: policies.rows,
       services: services.rows,
     };
@@ -75,6 +76,7 @@ export class AgentSettingsService {
 
   async update(companyId: string, input: UpdateAgentSettingsInput) {
     if (input.scheduling_enabled !== undefined && typeof input.scheduling_enabled !== 'boolean') throw new BadRequestException('scheduling_enabled must be boolean');
+    if (input.catalog_enabled !== undefined && typeof input.catalog_enabled !== 'boolean') throw new BadRequestException('catalog_enabled must be boolean');
     const result = await this.db.query(
       `update company_agent_settings
        set agent_name = coalesce($2, agent_name),
@@ -98,6 +100,9 @@ export class AgentSettingsService {
     );
     if (result.rows[0] && input.scheduling_enabled !== undefined) {
       await this.upsertPolicy(companyId, { policy_key: 'scheduling_enabled', policy_text: String(input.scheduling_enabled), active: true });
+    }
+    if (result.rows[0] && input.catalog_enabled !== undefined) {
+      await this.upsertPolicy(companyId, { policy_key: 'catalog_enabled', policy_text: String(input.catalog_enabled), active: true });
     }
     return result.rows[0] || null;
   }

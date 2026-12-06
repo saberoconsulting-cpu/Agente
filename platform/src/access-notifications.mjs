@@ -11,9 +11,14 @@ export const notificationSchema = `CREATE TABLE IF NOT EXISTS platform_access_no
 
 export function notificationMessage(payload, env) {
   const content = {
-    approved: ['Tu solicitud fue aprobada', 'Hemos aprobado la solicitud de tu empresa. Estamos preparando la habilitación de tu acceso y te avisaremos cuando esté listo.'],
+    approved: ['Tu solicitud fue aprobada', 'Estamos preparando el acceso de tu empresa a SABERO AI. Te avisaremos por correo cuando puedas iniciar sesión.'],
     rejected: ['Actualización de tu solicitud', 'Tras revisar la solicitud de tu empresa, en esta ocasión no podremos habilitar el acceso. Si necesitas más información, puedes responder a este correo.'],
-    active: ['Tu acceso a SABERO AI está habilitado', 'El acceso de tu empresa ya está habilitado. Para ingresar, usa el correo y la contraseña que elegiste al registrarte. Nuestro equipo te proporcionará la dirección de tu panel por el canal acordado.'],
+    active: payload.trial
+      ? ['Tu prueba de 7 días ya está activa', 'Ingresa en https://agente.saberoconsulting.com/#acceso con el correo y la contraseña de tu registro. La prueba termina 7 días después de la activación. Si quieres continuar, elige un plan con tu mismo correo y contraseña.']
+      : ['Tu acceso a SABERO AI está habilitado', 'Ingresa en https://agente.saberoconsulting.com/#acceso con el correo y la contraseña que elegiste al registrarte.'],
+    expiring: payload.trial
+      ? ['Tu prueba gratis termina pronto', `Te quedan ${payload.days_left} ${payload.days_left === 1 ? 'día' : 'días'} de prueba (hasta el ${payload.expires_label}). Para no perder el acceso a tu agente, entra a https://agente.saberoconsulting.com/#acceso, abre «Mi plan» y elige un plan.`]
+      : ['Tu plan vence pronto', `Tu plan vence en ${payload.days_left} ${payload.days_left === 1 ? 'día' : 'días'} (el ${payload.expires_label}). Para seguir sin interrupciones, entra a https://agente.saberoconsulting.com/#acceso, abre «Mi plan» y pulsa «Renovar». Los días que te queden se suman a tu nueva renovación.`],
   }[payload.decision];
   if (!content) throw new Error('Invalid notification decision');
   const [title, description] = content;
@@ -35,13 +40,17 @@ export async function queueNotification(client, application) {
   // Only these fields may leave the control database. Never include password hashes or payment references.
   const payload = Object.fromEntries(['business_name','contact_name','email','rejection_reason'].map(key => [key, application[key]]));
   payload.decision = application.status;
+  if (application.plan === 'trial') payload.trial = true;
   await client.query(`UPDATE platform_access_notifications SET status='superseded',lease_until=NULL
     WHERE request_id=$1 AND decision<>$2 AND status IN ('pending','failed')`, [application.id, application.status]);
   await client.query(`INSERT INTO platform_access_notifications(request_id,decision,payload) VALUES($1,$2,$3)
-    ON CONFLICT(request_id,decision) DO NOTHING`, [application.id, application.status, JSON.stringify(payload)]);
+    ON CONFLICT(request_id,decision) DO UPDATE SET id=gen_random_uuid(),payload=excluded.payload,status='pending',
+      attempts=0,error_code=NULL,message_id=NULL,sent_at=NULL,next_attempt_at=now(),lease_until=NULL
+    WHERE excluded.decision='active' AND platform_access_notifications.payload->>'trial'='true'
+      AND excluded.payload->>'trial' IS NULL`, [application.id, application.status, JSON.stringify(payload)]);
 }
 
-function testAddress(email) {
+export function testAddress(email) {
   const domain=String(email).split('@')[1]?.toLowerCase();
   return !domain || /(^|\.)(test|invalid|localhost|example\.com|example\.net|example\.org)$/.test(domain);
 }

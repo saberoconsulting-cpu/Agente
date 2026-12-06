@@ -1,4 +1,5 @@
 import { VisionService } from '../ai-providers/vision.service';
+import { PlanLimitsService } from '../plans/plan-limits.service';
 import { ensureTemplateMediaTable } from './whatsapp-template-media';
 import { BadRequestException, ForbiddenException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -43,6 +44,7 @@ export class WhatsappService {
     private readonly tenants: TenantService,
     @Optional() private readonly control?: ConversationControlService,
     @Optional() private readonly vision?: VisionService,
+    @Optional() private readonly limits?: PlanLimitsService,
   ) {}
 
   verifyWebhook(mode: string, verifyToken: string, challenge: string) {
@@ -122,6 +124,15 @@ export class WhatsappService {
     const inboundText = message.text?.body?.trim();
     const caption = message.image?.caption?.trim();
     let agentText = inboundText;
+
+    // Plan allowance: once the month's contacts are used, new contacts are not attended by the agent (a person still sees the chat).
+    if (this.limits && !(inboundText && this.isOptOut(inboundText))) {
+      const admission = await this.limits.admit(companyId, saved.leadId);
+      if (admission.status === 'limit') {
+        if (admission.first) await automaticSend('Gracias por escribirnos. En este momento no podemos responderte por este chat; un asesor te contactará pronto.');
+        return;
+      }
+    }
 
     if (message.image && !inboundText) {
       const description = await this.describeImage(companyId, message.image.id, message.image.mime_type);

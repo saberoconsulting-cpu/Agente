@@ -1,6 +1,8 @@
 import pg from 'pg';
 import { decrypt, tenantId, tokenHash } from './domain.mjs';
 import { accessRequestSchema } from './access-requests.mjs';
+import { reviewSchema } from './reviews.mjs';
+import { reminderSchema } from './plan-reminders.mjs';
 
 const baseControlSchema = `
 CREATE TABLE IF NOT EXISTS platform_companies (
@@ -11,6 +13,7 @@ CREATE TABLE IF NOT EXISTS platform_companies (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE platform_companies ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE platform_companies ADD COLUMN IF NOT EXISTS trial_expires_at timestamptz;
 CREATE TABLE IF NOT EXISTS platform_products (
  company_id text NOT NULL REFERENCES platform_companies(id),
  product text NOT NULL CHECK(product IN ('agent','crm')),
@@ -23,7 +26,7 @@ CREATE TABLE IF NOT EXISTS platform_service_credentials (
  FOREIGN KEY(company_id,product) REFERENCES platform_products(company_id,product)
 );`;
 
-export const controlSchema = baseControlSchema + accessRequestSchema;
+export const controlSchema = baseControlSchema + accessRequestSchema + reviewSchema + reminderSchema;
 
 export const contactSchema = `
 CREATE SCHEMA IF NOT EXISTS platform;
@@ -60,7 +63,8 @@ export class Registry {
     const { rows } = await this.control.query(`SELECT c.*, k.product FROM platform_companies c
       JOIN platform_service_credentials k ON k.company_id=c.id
       JOIN platform_products p ON p.company_id=k.company_id AND p.product=k.product
-      WHERE c.id=$1 AND k.token_hash=$2 AND c.status='active' AND p.status='active'`, [id, tokenHash(token)]);
+      WHERE c.id=$1 AND k.token_hash=$2 AND c.status='active' AND p.status='active' AND c.deleted_at IS NULL
+        AND (c.trial_expires_at IS NULL OR c.trial_expires_at>now())`, [id, tokenHash(token)]);
     return rows[0] || null;
   }
   async database(company) {

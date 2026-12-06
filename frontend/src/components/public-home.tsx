@@ -10,7 +10,7 @@ import { clientBrands, illustrativeClients, testimonials } from '@/content/home'
 import { faq, faqGraph, jsonLd, sectors, softwareGraph } from '@/content/seo';
 import '@/content/home.css';
 
-export type PublicGo = (view: 'inicio' | 'nosotros' | 'planes' | 'acceso', mode?: 'login' | 'register', plan?: string) => Promise<void>;
+export type PublicGo = (view: 'inicio' | 'nosotros' | 'planes' | 'casos' | 'acceso', mode?: 'login' | 'register', plan?: string) => Promise<void>;
 
 const brandIcons = { coffee: Coffee, shirt: Shirt, hammer: Hammer, smile: Smile, home: HomeIcon, cpu: Cpu, flower: Flower2, plane: Plane };
 
@@ -35,9 +35,9 @@ function Eyebrow({ children }: { children: React.ReactNode }) {
 }
 
 /** Official WhatsApp glyph (white) on the brand green. */
-export function WhatsAppMark({ className = 'h-10 w-10' }: { className?: string }) {
+export function WhatsAppMark({ className = 'h-10 w-10', round = false }: { className?: string; round?: boolean }) {
   return (
-    <span className={`grid place-items-center rounded-lg bg-[#25D366] shadow-[0_8px_22px_rgba(37,211,102,0.35)] ${className}`}>
+    <span className={`grid place-items-center bg-[#25D366] shadow-[0_8px_22px_rgba(37,211,102,0.35)] ${round ? 'rounded-full' : 'rounded-lg'} ${className}`}>
       <BrandIcon id="whatsapp" color="#fff" className="h-3/5 w-3/5" />
     </span>
   );
@@ -296,8 +296,8 @@ export function FloatingAssistant({ go }: { go: PublicGo }) {
           ))}
         </div>
       </div>
-      <button type="button" aria-label={open ? 'Cerrar asistente' : 'Abrir asistente'} aria-expanded={open} onClick={() => setOpen(value => !value)} className="widget-pop pulse-ring rounded-lg">
-        <WhatsAppMark className="h-14 w-14" />
+      <button type="button" aria-label={open ? 'Cerrar asistente' : 'Abrir asistente'} aria-expanded={open} onClick={() => setOpen(value => !value)} className="widget-pop pulse-ring rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sabero-electric">
+        <WhatsAppMark className="h-14 w-14" round />
       </button>
     </div>
   );

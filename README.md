@@ -51,6 +51,33 @@ node node_modules/next/dist/bin/next build
 node --test test/*.test.mjs
 ```
 
+## Izipay para el alta de empresas
+
+Para desarrollo, configura `IZIPAY_MODE=TEST` y completa `IZIPAY_USERNAME`,
+`IZIPAY_PASSWORD_TEST`, `IZIPAY_PUBLIC_KEY_TEST` e `IZIPAY_HMAC_KEY_TEST` en
+`platform/.env.runtime`. Reinicia la plataforma local y abre `/planes`. El
+checkout incrustado usa la API REST de Mi Cuenta Web en USD. El resultado de
+prueba se valida en el servidor con la firma HMAC de TEST, incluso en localhost.
+Usa las tarjetas de prueba del Back Office de Izipay.
+
+El registro inicia un cobro por el primer mes del plan en USD. Izipay confirma el
+pago con una respuesta firmada.
+La confirmación inicia automáticamente la creación de la empresa, su agente y el acceso
+del propietario con la contraseña del registro. El panel muestra el avance y permite
+reintentar la habilitación si falla.
+
+En producción, usa `IZIPAY_MODE=PRODUCTION` y las credenciales de la API REST
+`IZIPAY_USERNAME`, `IZIPAY_PASSWORD_PROD`, `IZIPAY_PUBLIC_KEY_PROD` e
+`IZIPAY_HMAC_KEY_PROD`. El despliegue copia estas variables a
+`platform/.env.runtime` desde `backend/.env.production` o desde el archivo privado
+indicado en `IZIPAY_DEPLOY_ENV`. En el Back Office de Izipay, registra
+`https://agente.saberoconsulting.com/api/v1/platform/izipay/notification` como URL
+de notificación de fin de pago en producción, en la sección **API REST**.
+
+Para tiendas que usan el formulario en redirección, configura `IZIPAY_SITE_ID`,
+`IZIPAY_SIGNING_KEY` e `IZIPAY_RETURN_URL` y registra la misma URL de
+notificación en la sección **API formulario V1/V2**.
+
 ## Preparar la primera entrega comercial
 
 El arranque local y las pruebas automatizadas no certifican por sí solos el servicio en producción.

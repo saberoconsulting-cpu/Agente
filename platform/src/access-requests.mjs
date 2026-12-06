@@ -1,5 +1,10 @@
 import {isSupportedCountry,parsePhoneNumberFromString} from 'libphonenumber-js/max';
 import {notificationSchema,queueNotification} from './access-notifications.mjs';
+import {randomBytes, randomInt, scrypt, timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
+import {checkoutConfig, checkoutForm, createRestToken, planAmounts} from './izipay.mjs';
+
+const derivePassword = promisify(scrypt);
 
 export const accessRequestSchema = `CREATE TABLE IF NOT EXISTS platform_access_requests (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), business_name text NOT NULL, contact_name text NOT NULL,
@@ -14,16 +19,19 @@ ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS deleted_at timesta
 ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS rejection_reason text;
 ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS password_hash text;
 ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS plan text;
+ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS izipay_attempt jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS platform_access_requests_open_email ON platform_access_requests(lower(email)) WHERE status <> 'rejected';
 CREATE TABLE IF NOT EXISTS platform_access_provisioning (
  request_id uuid PRIMARY KEY REFERENCES platform_access_requests(id),
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','done','failed')),
  company_id text, error text,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
-);` + notificationSchema;
+);
+INSERT INTO platform_access_provisioning(request_id)
+ SELECT id FROM platform_access_requests WHERE status='approved' AND reviewed_by IN ('izipay','trial') AND deleted_at IS NULL
+ ON CONFLICT(request_id) DO NOTHING;` + notificationSchema;
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
-const fields = 'id,business_name,contact_name,email,phone,phone_country,status,company_id,payment_reference,reviewed_by,reviewed_at,activated_by,activated_at,created_at,rejection_reason,plan,(password_hash IS NOT NULL) AS has_password';
-const plans = ['basic','standard','pro','business','unlimited'];
+const fields = 'id,business_name,contact_name,email,phone,phone_country,status,company_id,payment_reference,reviewed_by,reviewed_at,activated_by,activated_at,created_at,rejection_reason,plan,(izipay_attempt IS NOT NULL) AS has_izipay_checkout,(password_hash IS NOT NULL) AS has_password';
 export function requestInput(body) {
   const value = {};
   for (const [key, max] of [['business_name',150],['contact_name',120],['email',254],['phone',40]]) {
@@ -31,6 +39,7 @@ export function requestInput(body) {
     value[key] = body[key].trim();
   }
   value.email = value.email.toLowerCase();
+  if (/[\r\n#$=]/.test(value.business_name)) fail('Invalid business name');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email) || !/^[+\d\s().-]+$/.test(value.phone)) fail('Invalid email or phone');
   const country=body.phone_country;
   if(country!==undefined&&(typeof country!=='string'||!isSupportedCountry(country)))fail('Invalid phone country');
@@ -39,41 +48,141 @@ export function requestInput(body) {
   if(!parsed?.isValid()||parsed.ext||(country&&parsed.country!==country&&!parsed.getPossibleCountries().includes(country)))fail('Phone does not match country');
   value.phone=parsed.number;
   value.phone_country=country||parsed.country||null;
-  if(body.plan!==undefined&&body.plan!==null&&body.plan!==''&&!plans.includes(body.plan))fail('Invalid plan');
+  if(body.plan!==undefined&&body.plan!==null&&body.plan!==''&&body.plan!=='trial'&&(!planAmounts.has(body.plan)||body.plan==='unlimited'))fail('Invalid plan');
   value.plan=body.plan||null;
   return value;
 }
 export async function submitRequest(registry, origin, body) {
   const value = requestInput(body);
-  if(!/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(body.password_hash||''))fail('Registration password required');
-  await registry.control.query(`INSERT INTO platform_access_requests(business_name,contact_name,email,phone,origin_company_id,phone_country,password_hash,plan)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, [value.business_name,value.contact_name,value.email,value.phone,origin,value.phone_country,body.password_hash,value.plan]);
-  // Same response for new and duplicate requests; never disclose existing accounts.
-  return { received: true };
+  if (!value.plan) fail('Elige un plan válido.');
+  if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) fail('Registration password required');
+  const trial = value.plan === 'trial';
+  const config = trial ? null : checkoutConfig(registry.env);
+  const salt = randomBytes(16).toString('hex');
+  const hash = await derivePassword(body.password, salt, 64);
+  const response = {received: true};
+  const control = await registry.control.connect();
+  try {
+    await control.query('BEGIN');
+    let {rows: [row]} = await control.query(
+      `INSERT INTO platform_access_requests(business_name,contact_name,email,phone,origin_company_id,phone_country,password_hash,plan)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING *`,
+      [value.business_name,value.contact_name,value.email,value.phone,origin,value.phone_country,`scrypt:${salt}:${hash.toString('hex')}`,value.plan]);
+    if (!row) {
+      ({rows: [row]} = await control.query(
+        `SELECT * FROM platform_access_requests WHERE lower(email)=$1 AND origin_company_id=$2
+          AND (status='pending' OR (status='active' AND plan='trial'))
+          AND deleted_at IS NULL FOR UPDATE`, [value.email, origin]));
+      if (row && /^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(row.password_hash || '')) {
+        const [, storedSalt, storedHash] = row.password_hash.split(':');
+        const supplied = await derivePassword(body.password, storedSalt, 64);
+        if (!timingSafeEqual(supplied, Buffer.from(storedHash, 'hex'))) row = null;
+      } else {
+        row = null;
+      }
+    }
+    if (trial) {
+      if (row?.status === 'pending' && row.plan === 'trial' && !row.izipay_attempt) {
+        await control.query(`UPDATE platform_access_requests SET status='approved',reviewed_by='trial',reviewed_at=now(),updated_at=now() WHERE id=$1`, [row.id]);
+        await control.query('INSERT INTO platform_access_provisioning(request_id) VALUES($1) ON CONFLICT DO NOTHING', [row.id]);
+      }
+      await control.query('COMMIT');
+      return response;
+    }
+    if (row) {
+      if (/[\r\n#$=]/.test(row.business_name) && !row.izipay_attempt) {
+        row.business_name = value.business_name;
+        await control.query('UPDATE platform_access_requests SET business_name=$2 WHERE id=$1', [row.id, row.business_name]);
+      }
+      Object.assign(response, await openCheckout(control, config, row, value.plan));
+    }
+    await control.query('COMMIT');
+    return response;
+  } catch (error) {
+    await control.query('ROLLBACK');
+    throw error;
+  } finally {
+    control.release();
+  }
+}
+
+async function openCheckout(control, config, row, requestedPlan) {
+  const previous = row.izipay_attempt;
+  // An active account is converting or renewing: every checkout is a new order, so an old payment can never be replayed.
+  const renewal = row.status === 'active';
+  if (!previous || previous.retryable || renewal) {
+    const plan = renewal || row.plan === 'trial' ? requestedPlan : row.plan || requestedPlan;
+    const attempt = {
+      plan, amount: planAmounts.get(plan), ...(renewal ? {renewal: true} : {}),
+      date: new Date().toISOString().slice(0, 19).replace(/\D/g, ''),
+      transaction: randomInt(36 ** 6).toString(36).toUpperCase().padStart(6, '0'),
+      site: config.site, mode: config.mode,
+    };
+    if (config.rest) {
+      attempt.rest = true;
+      attempt.orderId = `${row.id.replaceAll('-', '')}-${randomBytes(6).toString('hex')}`;
+      attempt.formToken = await createRestToken(config, row, attempt);
+    }
+    await control.query('UPDATE platform_access_requests SET plan=$2,izipay_attempt=$3,updated_at=now() WHERE id=$1', [row.id, renewal || row.plan === 'trial' ? row.plan : plan, attempt]);
+    row.izipay_attempt = attempt;
+  }
+  const attempt = row.izipay_attempt;
+  if (attempt.site !== config.site || attempt.mode !== config.mode || Boolean(attempt.rest) !== Boolean(config.rest)) {
+    fail('El checkout pertenece a una configuración anterior.', 409);
+  }
+  return config.rest
+    ? {embeddedCheckout: {formToken: attempt.formToken, publicKey: config.publicKey, mode: config.mode}}
+    : {checkout: checkoutForm(config, row)};
+}
+
+export async function trialCheckout(registry, companyId, email, plan) {
+  if (typeof companyId !== 'string' || typeof email !== 'string' || !planAmounts.has(plan) || plan === 'unlimited') fail('Elige un plan válido.');
+  const config = checkoutConfig(registry.env);
+  const control = await registry.control.connect();
+  try {
+    await control.query('BEGIN');
+    // Trial or paid accounts with an end date can subscribe or renew. Accounts without an end date are never charged.
+    const {rows: [row]} = await control.query(`SELECT r.*,(c.trial_expires_at<=now()) AS access_expired FROM platform_access_requests r
+      JOIN platform_companies c ON c.id=r.company_id
+      WHERE r.company_id=$1 AND lower(r.email)=lower($2) AND r.status='active'
+        AND r.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL AND c.trial_expires_at IS NOT NULL
+      FOR UPDATE OF r`, [companyId, email]);
+    if (!row) fail('La suscripción no está disponible para esta cuenta.', 409);
+    // A plan in force can only be renewed; a different plan is chosen once it ends (or when leaving the trial).
+    const chosen = row.plan === 'trial' || row.access_expired ? plan : row.plan;
+    const result = await openCheckout(control, config, row, chosen);
+    await control.query('COMMIT');
+    return result;
+  } catch (error) {
+    await control.query('ROLLBACK');
+    throw error;
+  } finally {
+    control.release();
+  }
 }
 export async function listRequests(registry) {
   return { items: (await registry.control.query(`SELECT ${fields},
+    (SELECT c.trial_expires_at FROM platform_companies c WHERE c.id=platform_access_requests.company_id) AS trial_expires_at,
+    (SELECT p.status FROM platform_access_provisioning p WHERE p.request_id=platform_access_requests.id) AS provisioning_status,
     (SELECT jsonb_build_object('status',n.status,'decision',n.decision,'error_code',n.error_code,'sent_at',n.sent_at,'attempts',n.attempts)
       FROM platform_access_notifications n WHERE n.request_id=platform_access_requests.id AND n.decision=platform_access_requests.status) AS notification
     FROM platform_access_requests WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`)).rows };
 }
 export async function reviewRequest(registry, id, body) {
   if (!/^[a-f0-9-]{36}$/i.test(id)) fail('Invalid request');
-  if (!['approve','reject','activate'].includes(body.action) || typeof body.actor !== 'string' || body.actor.length > 254) fail('Invalid review');
+  if (!['reject','activate'].includes(body.action) || typeof body.actor !== 'string' || body.actor.length > 254) fail('Invalid review');
   const control = await registry.control.connect();
   try {
     await control.query('BEGIN');
     const row = (await control.query('SELECT * FROM platform_access_requests WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [id])).rows[0];
     if (!row) fail('Request not found',404);
-    if (body.action === 'approve') {
-      if (row.status !== 'pending' || body.payment_confirmed !== true || typeof body.payment_reference !== 'string' || !body.payment_reference.trim() || body.payment_reference.length > 200) fail('Confirm payment with a reference before approval',409);
-      await control.query(`UPDATE platform_access_requests SET status='approved',payment_reference=$2,reviewed_by=$3,reviewed_at=now(),updated_at=now() WHERE id=$1`, [id,body.payment_reference.trim(),body.actor]);
-    } else if (body.action === 'reject') {
-      if (!['pending','approved'].includes(row.status)) fail('Request cannot be rejected',409);
+    if (body.action === 'reject') {
+      if (!['pending','approved'].includes(row.status) || row.reviewed_by === 'trial' || (row.izipay_attempt && !row.izipay_attempt.retryable)) fail('Request cannot be rejected',409);
       if(body.rejection_reason!==undefined && (typeof body.rejection_reason!=='string'||body.rejection_reason.length>1000))fail('Invalid rejection reason');
       await control.query(`UPDATE platform_access_requests SET status='rejected',reviewed_by=$2,reviewed_at=now(),rejection_reason=$3,updated_at=now() WHERE id=$1`, [id,body.actor,body.rejection_reason?.trim() || null]);
     } else {
-      if (row.status !== 'approved' || !row.payment_reference) fail('Payment approval is required',409);
+      if (row.status !== 'approved' || (!row.payment_reference && row.reviewed_by !== 'trial')) fail('Payment approval is required',409);
+      if (['izipay','trial'].includes(row.reviewed_by) && body.company_id !== 'auto') fail('This request uses automatic provisioning',409);
       if (body.company_id !== 'auto' && (typeof body.company_id !== 'string' || body.company_id === row.origin_company_id)) fail('Select a separate company and a valid password');
       if(!/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(row.password_hash||''))fail('Esta solicitud antigua no tiene contraseña de registro. La empresa debe registrarse de nuevo después de rechazar la solicitud anterior.',409);
       if (body.company_id === 'auto') {

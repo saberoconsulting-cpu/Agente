@@ -169,7 +169,10 @@ async function up(includeCrm = true) {
     await registry.control.query('GRANT SELECT,INSERT,UPDATE ON platform_access_provisioning TO sabero_platform_runtime');
     const priorRuntime=await readEnv(join(folder,'.env.runtime'));
     const notificationEnv=Object.fromEntries(['ACCESS_NOTIFICATIONS_ENABLED','BREVO_API_KEY','BREVO_SENDER_EMAIL','BREVO_SENDER_NAME','BREVO_REPLY_TO'].filter(key=>priorRuntime[key]).map(key=>[key,priorRuntime[key]]));
-    const runtime = { ...platformEnv, ...notificationEnv, CONTROL_DATABASE_URL: `postgresql://sabero_platform_runtime:${secrets.runtime}@127.0.0.1:55432/sabero_control`,
+    const paymentEnv = Object.fromEntries(['IZIPAY_SITE_ID','IZIPAY_SIGNING_KEY','IZIPAY_MODE','IZIPAY_RETURN_URL',
+      'IZIPAY_USERNAME','IZIPAY_PASSWORD_TEST','IZIPAY_PUBLIC_KEY_TEST','IZIPAY_HMAC_KEY_TEST']
+      .filter(key => priorRuntime[key]).map(key => [key, priorRuntime[key]]));
+    const runtime = { ...platformEnv, ...notificationEnv, ...paymentEnv, CONTROL_DATABASE_URL: `postgresql://sabero_platform_runtime:${secrets.runtime}@127.0.0.1:55432/sabero_control`,
       HOST: '127.0.0.1', PORT: '3010' };
     delete runtime.PROVISION_DATABASE_URL;
     await envFile(join(folder, '.env.runtime'), runtime, true);

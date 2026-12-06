@@ -4,8 +4,10 @@ import { Registry } from './registry.mjs';
 import { createTenant, activateTenantProducts } from './provision.mjs';
 import { ensureOwnerUser } from './access-requests.mjs';
 import { queueNotification } from './access-notifications.mjs';
+import { sendPlanReminders } from './plan-reminders.mjs';
 
 const POLL_MS = Number(process.env.PROVISION_POLL_MS || 15000);
+const imageLimits = new Map([['trial',50],['basic',50],['standard',80],['pro',120],['business',200],['unlimited',500]]);
 const sanitize = error => String(error?.message || error).replace(/postgres(?:ql)?:\/\/\S+/g, '[redacted]').slice(0, 500);
 
 function slugBase(name) {
@@ -51,7 +53,8 @@ async function processJob(ctx, job) {
   }
   await activateTenantProducts(registry, companyId, ['agent']);
   const { rows: [company] } = await control.query('SELECT * FROM platform_companies WHERE id=$1', [companyId]);
-  await ensureOwnerUser(await registry.database(company), request, companyId);
+  const database = await registry.database(company);
+  await ensureOwnerUser(database, request, companyId);
   const client = await control.connect();
   try {
     await client.query('BEGIN');
@@ -61,6 +64,17 @@ async function processJob(ctx, job) {
       await control.query("UPDATE platform_access_provisioning SET status='done',updated_at=now() WHERE request_id=$1", [job.request_id]);
       return;
     }
+    const trial = request.plan === 'trial';
+    const imagePlan = request.plan;
+    if (imageLimits.has(imagePlan)) {
+      await database.query(`INSERT INTO agent.vision_settings(company_id,plan,monthly_limit) VALUES($1,$2,$3)
+        ON CONFLICT(company_id) DO UPDATE SET plan=excluded.plan,monthly_limit=excluded.monthly_limit,updated_at=now()`,
+      [companyId, imagePlan, imageLimits.get(imagePlan)]);
+    }
+    await client.query(`UPDATE platform_companies
+      SET trial_expires_at=CASE WHEN $2 THEN coalesce(trial_expires_at,now()+interval '168 hours')
+        ELSE greatest(coalesce(trial_expires_at,now()),now())+interval '30 days' END
+      WHERE id=$1`, [companyId, trial]);
     await client.query(`UPDATE platform_access_requests SET status='active',company_id=$2,activated_by='auto-provisioner',activated_at=now(),updated_at=now() WHERE id=$1`, [request.id, companyId]);
     const result = (await client.query('SELECT * FROM platform_access_requests WHERE id=$1', [request.id])).rows[0];
     await queueNotification(client, result);
@@ -94,10 +108,20 @@ async function main() {
     const ctx = { registry, mongo, admin, control };
     const loop = async () => { while (await tick(ctx)) {} };
     await loop();
-    const timer = setInterval(() => void loop().catch(error => console.error('Provisioner tick failed', sanitize(error))), POLL_MS);
-    timer.unref();
+    let running = false;
+    const timer = setInterval(async () => {
+      if (running) return;
+      running = true;
+      try { await loop(); }
+      catch (error) { console.error('Provisioner tick failed', sanitize(error)); }
+      finally { running = false; }
+    }, POLL_MS);
+    const remind = () => sendPlanReminders(registry).catch(error => console.error('Plan reminders failed', sanitize(error)));
+    void remind();
+    const reminderTimer = setInterval(remind, 10 * 60 * 1000);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
       clearInterval(timer);
+      clearInterval(reminderTimer);
       await Promise.all([registry.close(), mongo.close(), admin.end(), control.end()]);
       process.exit(0);
     });

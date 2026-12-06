@@ -46,8 +46,7 @@ describe('Application access boundary',()=>{
     await service.accessRequest({...base,plan:'pro'});
     const sent=(axios.request as jest.Mock).mock.calls.at(-1)?.[0]?.data;
     expect(sent.plan).toBe('pro');
-    await service.accessRequest(base);
-    expect((axios.request as jest.Mock).mock.calls.at(-1)?.[0]?.data.plan).toBeUndefined();
+    await expect(service.accessRequest(base)).rejects.toThrow('plan válido');
   });
   it('limits anonymous submissions without creating or authenticating users',async()=>{
     const service={accessRequest:jest.fn().mockResolvedValue({received:true})};

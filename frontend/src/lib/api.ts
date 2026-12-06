@@ -4,6 +4,7 @@ export type SessionUser = {
   email: string;
   role: string;
   active?: boolean;
+  trial_expires_at?: string;
 };
 
 export type LoginResponse = {
@@ -37,10 +38,11 @@ export function clearToken() {
 }
 
 export const SESSION_EXPIRED_EVENT = 'sabero:session-expired';
+export const TRIAL_ENDED_EVENT = 'sabero:trial-ended';
 export const SESSION_EXPIRED_MESSAGE = 'Tu sesión venció. Vuelve a iniciar sesión.';
 
 /** Calls that must never trigger a renewal (they are the sign-in itself) or announce an expired session (probing). */
-const NO_RENEW = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/password', '/platform/access-requests'];
+const NO_RENEW = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/password', '/platform/access-requests', '/platform/reviews'];
 const SILENT_PROBES = ['/auth/me'];
 
 let renewing: Promise<boolean> | null = null;
@@ -100,6 +102,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   if (!response.ok) {
     if (response.status === 401 && !NO_RENEW.some(item => path.startsWith(item))) throw new Error(SESSION_EXPIRED_MESSAGE);
     const message = payload?.message;
+    if (response.status === 403 && typeof message === 'string' && message.includes('Elige un plan para reactivar') && typeof window !== 'undefined') window.dispatchEvent(new Event(TRIAL_ENDED_EVENT));
     throw new Error(Array.isArray(message) ? message.join('. ') : message || 'No se pudo completar la solicitud. Inténtalo de nuevo.');
   }
   return payload as T;

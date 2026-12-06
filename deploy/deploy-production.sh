@@ -100,6 +100,49 @@ else
   echo "Platform env files already exist — keeping them."
 fi
 
+if ! grep -q '^IZIPAY_MODE=' .env.runtime; then
+  printf '\n# Izipay Mi Cuenta Web - hosted USD checkout\nIZIPAY_MODE=PRODUCTION\n' >> .env.runtime
+fi
+for key in IZIPAY_SITE_ID IZIPAY_SIGNING_KEY; do
+  grep -q "^${key}=" .env.runtime || printf '%s=\n' "$key" >> .env.runtime
+done
+grep -q '^IZIPAY_RETURN_URL=' .env.runtime ||
+  printf 'IZIPAY_RETURN_URL=https://agent.%s/?pago=izipay\n' "$DOMAIN_SUFFIX" >> .env.runtime
+
+# Load the payment credentials from the private deploy file when provided.
+PAYMENT_SOURCE="${IZIPAY_DEPLOY_ENV:-../backend/.env.production}"
+[ -r "$PAYMENT_SOURCE" ] || die "Izipay environment file unavailable"
+PAYMENT_ENV_TMP="$(mktemp .env.runtime.izipay.XXXXXX)"
+awk '
+  FNR==NR {
+    if ($0 ~ /^IZIPAY_(SITE_ID|SIGNING_KEY|MODE|RETURN_URL|USERNAME|PASSWORD_PROD|PUBLIC_KEY_PROD|HMAC_KEY_PROD)=/) {
+      line=$0
+      sub(/\r$/, "", line)
+      key=substr(line, 1, index(line, "=")-1)
+      value=substr(line, index(line, "=")+1)
+      if (value !~ /^[[:space:]]*$/ && value != "\"\"" && value != "\047\047") settings[key]=line
+    }
+    next
+  }
+  FNR==1 {
+    ready=(("IZIPAY_SITE_ID" in settings && "IZIPAY_SIGNING_KEY" in settings) ||
+      ("IZIPAY_USERNAME" in settings && "IZIPAY_PASSWORD_PROD" in settings &&
+       "IZIPAY_PUBLIC_KEY_PROD" in settings && "IZIPAY_HMAC_KEY_PROD" in settings))
+  }
+  {
+    key=substr($0, 1, index($0, "=")-1)
+    if (!(ready && key in settings)) print
+  }
+  END {
+    if (ready) {
+      for (key in settings) print settings[key]
+    }
+  }
+' "$PAYMENT_SOURCE" .env.runtime > "$PAYMENT_ENV_TMP"
+chmod --reference=.env.runtime "$PAYMENT_ENV_TMP"
+chown --reference=.env.runtime "$PAYMENT_ENV_TMP"
+mv "$PAYMENT_ENV_TMP" .env.runtime
+
 docker compose up -d postgres mongo
 sleep 5
 
@@ -120,6 +163,15 @@ GRANT USAGE ON SCHEMA public TO sabero_platform_runtime;
 GRANT SELECT ON platform_companies,platform_products,platform_service_credentials TO sabero_platform_runtime;
 GRANT SELECT,INSERT,UPDATE ON platform_access_requests,platform_access_notifications,platform_access_provisioning TO sabero_platform_runtime;
 GRANT UPDATE(status,deleted_at) ON platform_companies TO sabero_platform_runtime;
+-- Public reviews expire after 7 days, so the API also deletes them.
+GRANT SELECT,INSERT,DELETE ON platform_reviews TO sabero_platform_runtime;
+-- One time: paid companies activated before plans had an end date get 30 calendar days from this deploy.
+CREATE TABLE IF NOT EXISTS platform_migrations(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
+WITH done AS (INSERT INTO platform_migrations(name) VALUES('paid-plan-dates-2026-12') ON CONFLICT DO NOTHING RETURNING 1)
+UPDATE platform_companies c SET trial_expires_at=now()+interval '30 days'
+WHERE EXISTS (SELECT 1 FROM done) AND c.trial_expires_at IS NULL AND c.deleted_at IS NULL AND c.status='active' AND c.id<>'sabero'
+  AND EXISTS (SELECT 1 FROM platform_access_requests r WHERE r.company_id=c.id AND r.status='active' AND r.deleted_at IS NULL
+    AND r.plan IN ('basic','standard','pro','business','unlimited'));
 SQL
 
 docker compose up -d --build

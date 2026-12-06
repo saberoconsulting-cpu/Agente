@@ -15,7 +15,8 @@ test('notification templates escape company text and never include credentials o
 });
 test('queue stores a minimal decision snapshot with deduplication',async()=>{
   const calls=[];await queueNotification({query:async(sql,params)=>{calls.push([sql,params]);}},{...payload,id:'request',status:'rejected'});
-  assert.match(calls[1][0],/ON CONFLICT\(request_id,decision\) DO NOTHING/);
+  assert.match(calls[1][0],/ON CONFLICT\(request_id,decision\) DO UPDATE/);
+  assert.match(calls[1][0],/payload->>'trial'='true'/);
   const snapshot=JSON.parse(calls[1][1][2]);assert.equal(snapshot.decision,'rejected');assert.equal(snapshot.email,payload.email);
   assert.equal(snapshot.password_hash,undefined);assert.equal(snapshot.payment_reference,undefined);
   assert.match(calls[0][0],/superseded/);

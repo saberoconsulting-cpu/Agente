@@ -8,6 +8,7 @@ import type { MessageStore } from '../platform/message-store.service';
 import { SalesSchedulingService } from './sales-scheduling.service';
 import { whatsappReply } from './whatsapp-reply';
 import { SalesPipelineService } from '../sales-pipeline/sales-pipeline.service';
+import { CatalogService, catalogPrompt } from '../catalog/catalog.service';
 
 type RespondInput = {
   companyId: string;
@@ -27,6 +28,7 @@ export class SalesAgentService {
     @Optional() @Inject('AGENT_MESSAGE_STORE') private readonly messageStore?: MessageStore,
     @Optional() private readonly scheduling?: SalesSchedulingService,
     @Optional() private readonly pipeline?: SalesPipelineService,
+    @Optional() private readonly catalog?: CatalogService,
   ) {}
 
   async respondToMessage(input: RespondInput) {
@@ -61,6 +63,10 @@ export class SalesAgentService {
       await this.updateConversationMemory(input.conversationId, input.message, qualification);
     }
 
+    // Only companies that turned the catalog on get prices and stock in the prompt.
+    const catalogBlock = agentSettings.catalog_enabled && this.catalog
+      ? await this.catalog.search(input.companyId, input.message).then(catalogPrompt).catch(() => '')
+      : '';
     const [settings, policies, services, context, memory, history] = await Promise.all([
       Promise.resolve(agentSettings),
       this.getPolicies(input.companyId),
@@ -85,6 +91,7 @@ export class SalesAgentService {
           services,
           context,
           memory,
+          catalog: catalogBlock,
         }),
       },
       ...historyItems
@@ -196,11 +203,13 @@ export class SalesAgentService {
       language: string;
       system_rules: string;
       scheduling_enabled: boolean;
+      catalog_enabled: boolean;
       pipeline_mode?: string;
     }>(
       `select agent_name, tone, language, system_rules,
          coalesce((select policy_text from negotiation_policies where company_id=$1 and policy_key='sales_pipeline_mode' and active=true),'services') as pipeline_mode,
-         exists(select 1 from negotiation_policies where company_id=$1 and policy_key='scheduling_enabled' and active=true and policy_text='true') as scheduling_enabled
+         exists(select 1 from negotiation_policies where company_id=$1 and policy_key='scheduling_enabled' and active=true and policy_text='true') as scheduling_enabled,
+         exists(select 1 from negotiation_policies where company_id=$1 and policy_key='catalog_enabled' and active=true and policy_text='true') as catalog_enabled
        from company_agent_settings
        where company_id = $1`,
       [companyId],
@@ -242,6 +251,7 @@ export class SalesAgentService {
     services: { name: string; description: string }[];
     context: { title: string; content: string; source_id: string; id: string }[];
     memory: { summary?: string; qualification?: Record<string, unknown> } | null;
+    catalog?: string;
   }) {
     const services = input.services.length
       ? input.services.map((service) => `- ${service.name}: ${service.description}`).join('\n')
@@ -270,6 +280,7 @@ export class SalesAgentService {
       'Catalogo comercial disponible:',
       services,
       '',
+      ...(input.catalog ? [input.catalog, ''] : []),
       'Conocimiento recuperado desde documentos autorizados:',
       context,
       '',

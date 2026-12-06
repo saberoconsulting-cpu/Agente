@@ -23,7 +23,8 @@ export async function companyOverview(registry) {
     FROM platform_companies c WHERE c.deleted_at IS NULL ORDER BY c.created_at DESC LIMIT ${ROW_LIMIT}`);
   const items = new Array(rows.length);
   const load = async (company, index) => {
-    const item = { id: company.id, name: company.name, sector: company.sector, status: company.status,
+    const expired = company.trial_expires_at && new Date(company.trial_expires_at).getTime() <= Date.now();
+    const item = { id: company.id, name: company.name, sector: company.sector, status: expired ? 'suspended' : company.status,
       products: company.products, created_at: company.created_at, metrics: null, contacts: [], events: [], activity: [] };
     if (company.status === 'active' && company.products.includes('agent')) {
       try {

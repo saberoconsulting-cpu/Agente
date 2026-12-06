@@ -54,7 +54,7 @@ export function ImageReading({ pushLog }: { pushLog: (m: string) => void }) {
             ? <p>Usas tu propia clave ({status.provider === 'openai' ? 'OpenAI' : 'Claude'}). Imágenes leídas este mes: <b>{status.own_used}</b>. El costo lo cobra tu proveedor.</p>
             : status.plan === 'none' || status.monthly_limit === 0
               ? <p><b>Todavía no se leen las fotos de tus clientes.</b> Tu empresa no tiene un plan con lectura de imágenes: pídelo a SABERO o conecta tu propia clave de OpenAI o Claude aquí abajo.</p>
-              : <p>Plan <b>{status.plan_label}</b>: {status.unlimited ? 'lectura de imágenes sin preocuparte del conteo' : <>te quedan <b>{status.platform_remaining}</b> de <b>{status.monthly_limit}</b> imágenes este mes</>}.{!status.unlimited && status.platform_remaining === 0 && ' Ya usaste las del mes: el agente avisará al cliente que un asesor revisará su foto.'}</p>}
+              : <p>Plan <b>{status.plan_label}</b>: {status.unlimited ? 'lectura de imágenes sin preocuparte del conteo' : <>te quedan <b>{status.platform_remaining}</b> de <b>{status.monthly_limit}</b> imágenes {status.plan === 'trial' ? 'durante la prueba' : 'este mes'}</>}.{!status.unlimited && status.platform_remaining === 0 && ' Alcanzaste el límite de imágenes. El agente avisará al cliente que un asesor revisará su foto.'}</p>}
         </div>
       )}
       <div className="mt-4 grid gap-3 sm:grid-cols-[180px_1fr_auto]">

@@ -1,5 +1,4 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException, HttpException } from '@nestjs/common';
-import { hashPassword } from '../auth/password';
 import {accessRequestPhone} from './access-request-phone';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
@@ -19,6 +18,33 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     const emails = (this.config.get<string>('PLATFORM_ADMIN_EMAILS') || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
     return user.company_id === this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID')
       && user.role === 'owner' && emails.includes(user.email.toLowerCase());
+  }
+
+  async trialCheckout(user: AuthTokenPayload, plan: unknown) {
+    if (user.role !== 'owner') throw new ForbiddenException('Solo el propietario puede contratar un plan.');
+    if (typeof plan !== 'string' || !['basic','standard','pro','business'].includes(plan)) throw new BadRequestException('Elige un plan válido.');
+    try {
+      const {data} = await axios.post('/v1/admin/tenants/trial-checkout', {company_id:user.company_id,email:user.email,plan}, {
+        baseURL:this.config.get<string>('PLATFORM_API_URL'), timeout:10000,
+        headers:{Authorization:`Bearer ${this.config.get<string>('PLATFORM_ADMIN_TOKEN')}`},
+      });
+      return data;
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 409) throw new HttpException(error.response.data?.error || 'No se pudo abrir el pago.', 409);
+      throw new ServiceUnavailableException('Izipay no pudo abrir el checkout. Inténtalo de nuevo.');
+    }
+  }
+
+  /** Plan in force and its end date, so the dashboard can show the countdown. No end date means no expiry. */
+  async plan(user: AuthTokenPayload) {
+    const none = {plan: null, expires_at: null};
+    if (!this.managed || user.company_id === this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID')) return none;
+    try {
+      const {data} = await axios.get(`${this.config.get<string>('PLATFORM_API_URL')}/v1/admin/tenants/${encodeURIComponent(user.company_id)}/plan`, {
+        headers: {Authorization: `Bearer ${this.config.get<string>('PLATFORM_ADMIN_TOKEN')}`}, timeout: 10000,
+      });
+      return {plan: typeof data?.plan === 'string' ? data.plan : null, expires_at: data?.expires_at ?? null};
+    } catch { throw new ServiceUnavailableException('No pudimos consultar tu plan. Inténtalo de nuevo.'); }
   }
 
   async companies(user: AuthTokenPayload) {
@@ -64,16 +90,51 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
       input[key] = (body[key] as string).trim();
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) throw new BadRequestException('Revisa el correo.');
+    if (/[\r\n#$=]/.test(input.business_name)) throw new BadRequestException('Escribe el nombre de la empresa en una sola línea y sin los símbolos #, $ o =.');
     try {Object.assign(input,accessRequestPhone(input.phone,body.phone_country));}
     catch {throw new BadRequestException('Revisa el número de teléfono y el país elegido.');}
-    if(body.plan!==undefined&&body.plan!==null&&body.plan!==''){
-      if(typeof body.plan!=='string'||!['basic','standard','pro','business','unlimited'].includes(body.plan))throw new BadRequestException('Elige un plan válido.');
-      input.plan=body.plan;
-    }
+    if(typeof body.plan!=='string'||!['trial','basic','standard','pro','business'].includes(body.plan))throw new BadRequestException('Elige un plan válido.');
+    input.plan=body.plan;
     if(typeof body.password!=='string'||body.password.length<12||body.password.length>128)throw new BadRequestException('Elige una contraseña de entre 12 y 128 caracteres.');
-    input.password_hash=hashPassword(body.password);
-    await this.request('POST','/v1/access-requests',input);
-    return { received: true };
+    return this.request('POST','/v1/access-requests',{...input,password:body.password});
+  }
+
+  private reviewsEnabled() {
+    if (this.config.get<string>('PUBLIC_ACCESS_REQUESTS_ENABLED') !== 'true' || this.config.get<string>('COMPANY_ID') !== this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID')) throw new ServiceUnavailableException('Las reseñas no están disponibles en este momento.');
+  }
+
+  async reviews() {
+    this.reviewsEnabled();
+    return this.request('GET', '/v1/reviews');
+  }
+
+  async submitReview(body: Record<string, unknown>) {
+    this.reviewsEnabled();
+    const text = (key: string, max: number, required = true) => {
+      const value = typeof body[key] === 'string' ? (body[key] as string).trim().replace(/\s+/g, ' ') : '';
+      if ((required && !value) || value.length > max) throw new BadRequestException('Revisa nombre, país y comentario.');
+      return value;
+    };
+    const rating = Number(body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new BadRequestException('Elige de 1 a 5 estrellas.');
+    const comment = typeof body.comment === 'string' ? body.comment.trim() : '';
+    if (comment.length < 10 || comment.length > 500) throw new BadRequestException('Escribe un comentario de 10 a 500 caracteres.');
+    return this.request('POST', '/v1/reviews', { name: text('name', 60), country: text('country', 60), business: text('business', 80, false), rating, comment });
+  }
+
+  async izipayNotification(body: Record<string,unknown>, browserResult = false) {
+    if (this.config.get<string>('PUBLIC_ACCESS_REQUESTS_ENABLED') !== 'true' ||
+        this.config.get<string>('COMPANY_ID') !== this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID')) {
+      throw new ServiceUnavailableException();
+    }
+    try {
+      const baseURL = this.config.get<string>('PLATFORM_API_URL');
+      return (await axios.post(browserResult ? '/v1/izipay/result' : '/v1/izipay/notification', body, {baseURL, timeout: 10000})).data;
+    } catch (error) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      if (status && [400,403,409].includes(status)) throw new HttpException('Invalid Izipay notification', status);
+      throw new ServiceUnavailableException('Izipay notification temporarily unavailable');
+    }
   }
 
   async accessRequests(user: AuthTokenPayload, id?: string, body?: Record<string,unknown>) {
@@ -82,8 +143,8 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     if (!token || token.length<32) throw new ServiceUnavailableException('Platform administration is not configured');
     let data: Record<string,unknown> | undefined;
     if (id) {
-      if (!/^[a-f0-9-]{36}$/i.test(id) || !['approve','reject','activate','retry_notification'].includes(String(body?.action))) throw new BadRequestException('Solicitud o acción inválida.');
-      data={ action: body!.action, actor:user.email, payment_confirmed:body!.payment_confirmed, payment_reference:body!.payment_reference, company_id:body!.target_company_id, rejection_reason:body!.rejection_reason };
+      if (!/^[a-f0-9-]{36}$/i.test(id) || !['reject','activate','retry_notification'].includes(String(body?.action))) throw new BadRequestException('Solicitud o acción inválida.');
+      data={ action: body!.action, actor:user.email, company_id:body!.target_company_id, rejection_reason:body!.rejection_reason };
     }
     try {
       return (await axios.request({ method:id?'POST':'GET', url:`${this.config.get<string>('PLATFORM_API_URL')}/v1/admin/access-requests${id?`/${id}`:''}`, headers:{Authorization:`Bearer ${token}`}, data, timeout:15000 })).data;

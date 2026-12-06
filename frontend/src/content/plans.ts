@@ -7,6 +7,8 @@ export type PublicPlan = {
   description: string;
   images: string;
   imagesShort: string;
+  contacts: string;
+  contactsShort: string;
   support: { title: string; detail: string };
   highlight?: boolean;
 };
@@ -20,6 +22,18 @@ export const planBenefits = [
 
 export const publicPlans: PublicPlan[] = [
   {
+    id: 'trial',
+    name: 'Prueba gratis',
+    price: 0,
+    tagline: '7 días para probar todo lo del Básico',
+    description: 'Activa tu agente sin tarjeta y prueba las funciones del Básico durante 7 días.',
+    images: '50 imágenes durante tu prueba',
+    imagesShort: '50 imágenes en 7 días',
+    contacts: '200 contactos nuevos durante tu prueba',
+    contactsShort: '200 contactos',
+    support: { title: 'Soporte por correo', detail: 'Te ayudamos a configurar el agente y resolver tus dudas.' },
+  },
+  {
     id: 'basic',
     imagesShort: '50 imágenes/mes',
     name: 'Básico',
@@ -27,6 +41,8 @@ export const publicPlans: PublicPlan[] = [
     tagline: 'Empieza a vender con IA',
     description: 'Tu primer agente de ventas en WhatsApp, listo en minutos y sin complicaciones técnicas.',
     images: '50 imágenes al mes',
+    contacts: '200 contactos nuevos al mes',
+    contactsShort: '200 contactos/mes',
     support: { title: 'Soporte por correo', detail: 'Te ayudamos a configurar y resolver dudas por correo.' },
   },
   {
@@ -37,6 +53,8 @@ export const publicPlans: PublicPlan[] = [
     tagline: 'Para negocios con consultas diarias',
     description: 'Más imágenes leídas para atender a clientes que te envían fotos de lo que quieren comprar.',
     images: '80 imágenes al mes',
+    contacts: '400 contactos nuevos al mes',
+    contactsShort: '400 contactos/mes',
     support: { title: 'Soporte por correo y ayuda guiada', detail: 'Respuestas del equipo y guías para sacarle más partido al agente.' },
   },
   {
@@ -47,6 +65,8 @@ export const publicPlans: PublicPlan[] = [
     tagline: 'Crece sin perder ni una venta',
     description: 'Pensado para negocios que venden todas las semanas y necesitan que ninguna foto quede sin respuesta.',
     images: '120 imágenes al mes',
+    contacts: '600 contactos nuevos al mes',
+    contactsShort: '600 contactos/mes',
     support: { title: 'Soporte prioritario por WhatsApp', detail: 'Escríbenos directo y pasa al frente de la fila.' },
     highlight: true,
   },
@@ -58,21 +78,12 @@ export const publicPlans: PublicPlan[] = [
     tagline: 'Para equipos que venden todos los días',
     description: 'Capacidad para un volumen alto de conversaciones con fotos, con acompañamiento al empezar.',
     images: '200 imágenes al mes',
+    contacts: '1000 contactos nuevos al mes',
+    contactsShort: '1000 contactos/mes',
     support: { title: 'Soporte prioritario y acompañamiento', detail: 'Te acompañamos en la puesta en marcha de tu agente.' },
-  },
-  {
-    id: 'unlimited',
-    imagesShort: 'Imágenes ilimitadas*',
-    name: 'Ilimitado',
-    price: 45,
-    tagline: 'Sin contar cada foto',
-    description: 'Lee las imágenes de tus clientes sin que tengas que preocuparte por el conteo.',
-    images: 'Imágenes sin preocuparte del conteo*',
-    support: { title: 'Soporte VIP', detail: 'Atención directa y prioritaria del equipo de SABERO.' },
   },
 ];
 
 export const planNotes = [
-  '*Uso razonable. Si prefieres, conecta tu propia cuenta de OpenAI o Claude para leer imágenes y mantener tu plan más económico.',
-  'Precios en dólares estadounidenses (USD), por empresa y por mes.',
+  'Precios de los planes pagos en USD, por empresa y por mes.',
 ];

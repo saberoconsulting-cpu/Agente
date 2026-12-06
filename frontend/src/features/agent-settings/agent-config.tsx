@@ -7,6 +7,7 @@ import { apiRequest } from '@/lib/api';
 import type { AgentSettings } from '@/lib/types';
 import { Button, Panel, StatusPill } from '@/components/ui';
 import { useUnsavedChanges } from '@/components/action-confirmation';
+import { CatalogToggle } from '@/features/catalog/catalog';
 
 export function AgentConfig({ companyId, settings, reload, pushLog }: { companyId: string; settings: AgentSettings | null; reload: (id?: string) => Promise<void>; pushLog: (m: string) => void }) {
   const [brief, setBrief] = useState(companyId === 'sabero' ? 'Somos SABERO Consulting. Vendemos software a medida, arquitectura cloud y automatizaciones con IA para empresas que quieren vender mas, operar mejor y escalar.' : '');
@@ -132,6 +133,7 @@ export function AgentConfig({ companyId, settings, reload, pushLog }: { companyI
   return (
     <div className="grid gap-6">
       <Panel><h2 className="text-xl font-bold text-sabero-navy">¿Tu negocio necesita citas?</h2><p className="mt-2 text-sm text-slate-500">Opcional. Para vender productos puedes atender sin Calendar. Al activar la agenda, conecta Google antes de ofrecer horarios.</p><label className="my-5 flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={scheduling} onChange={event => setScheduling(event.target.checked)} className="h-5 w-5" />Permitir reuniones y citas</label><Button onClick={() => void saveScheduling()} disabled={!settings || savingScheduling}>{savingScheduling ? 'Guardando…' : 'Guardar agenda'}</Button></Panel>
+      <CatalogToggle settings={settings} companyId={companyId} reload={reload} pushLog={pushLog} />
       <Panel>
         <p className="text-xs font-black uppercase tracking-[0.22em] text-sabero-crimson">Configurar con IA</p>
         <h2 className="mt-2 text-3xl font-black text-sabero-navy">Describe tu negocio y preparamos el vendedor</h2>

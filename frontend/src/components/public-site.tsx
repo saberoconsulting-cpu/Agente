@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Check, ImageIcon, LifeBuoy, Mail } from 'lucide-react';
+import { ArrowRight, Check, CreditCard, ImageIcon, LifeBuoy, Mail, Users } from 'lucide-react';
 import { Brand } from '@/components/brand';
 import { Button } from '@/components/ui';
 import { LoginScreen } from '@/components/login';
+import { BusinessStories } from '@/components/business-stories';
 import { useActionConfirmation } from '@/components/action-confirmation';
 import { ClosingBand, FloatingAssistant, HomeView, Reveal } from '@/components/public-home';
 import type { PublicGo } from '@/components/public-home';
@@ -13,22 +14,24 @@ import { planBenefits, planNotes, publicPlans } from '@/content/plans';
 import legal from '@/content/legal.json';
 import { pages } from '@/content/seo';
 
-type View = 'inicio' | 'nosotros' | 'planes' | 'acceso';
+type View = 'inicio' | 'nosotros' | 'planes' | 'casos' | 'acceso';
 type Page = Exclude<View, 'acceso'>;
-const paths: Record<Page, string> = { inicio: '/', nosotros: '/nosotros', planes: '/planes' };
-const titles: Record<Page, string> = { inicio: pages.home.title, nosotros: `${pages.nosotros.title} | SABERO AI`, planes: `${pages.planes.title} | SABERO AI` };
+const paths: Record<Page, string> = { inicio: '/', nosotros: '/nosotros', planes: '/planes', casos: '/casos' };
+const titles: Record<Page, string> = { inicio: pages.home.title, nosotros: `${pages.nosotros.title} | SABERO AI`, planes: `${pages.planes.title} | SABERO AI`, casos: 'Historias de negocios en Latinoamérica | SABERO AI' };
 const tabs: { id: Page; label: string }[] = [
   { id: 'inicio', label: 'Inicio' },
   { id: 'nosotros', label: 'Nosotros' },
+  { id: 'casos', label: 'Historias' },
   { id: 'planes', label: 'Planes' },
 ];
 
 function viewFromLocation(): View | null {
   if (typeof window === 'undefined') return null;
-  if (window.location.hash === '#acceso') return 'acceso';
+  if (window.location.hash === '#acceso' || new URLSearchParams(window.location.search).get('pago') === 'izipay') return 'acceso';
   const path = window.location.pathname.replace(/\/$/, '');
   if (path === '/planes') return 'planes';
   if (path === '/nosotros') return 'nosotros';
+  if (path === '/casos') return 'casos';
   return path === '' ? 'inicio' : null;
 }
 
@@ -47,12 +50,14 @@ export function PublicSite({ onReady, initialView = 'inicio' }: { onReady: () =>
   const [view, setView] = useState<View>(initialView);
   const [accessMode, setAccessMode] = useState<'login' | 'register'>('login');
   const [accessPlan, setAccessPlan] = useState('');
+  const [paymentReturn, setPaymentReturn] = useState(false);
 
   useEffect(() => {
     const sync = () => {
       const next = viewFromLocation();
       if (!next) return;
       setView(next);
+      setPaymentReturn(new URLSearchParams(window.location.search).get('pago') === 'izipay');
       if (next !== 'acceso') document.title = titles[next];
     };
     sync();
@@ -65,13 +70,14 @@ export function PublicSite({ onReady, initialView = 'inicio' }: { onReady: () =>
     if (view === 'acceso' && next !== 'acceso' && !(await confirmDiscard())) return;
     setAccessMode(mode);
     setAccessPlan(plan);
+    setPaymentReturn(false);
     setView(next);
     window.history.pushState(null, '', next === 'acceso' ? `${window.location.pathname}#acceso` : paths[next]);
     if (next !== 'acceso') document.title = titles[next];
     window.scrollTo({ top: 0 });
   };
 
-  if (view === 'acceso') return <LoginScreen key={`${accessMode}-${accessPlan}`} initialMode={accessMode} initialPlan={accessPlan} onBack={() => void go('inicio')} onReady={onReady} />;
+  if (view === 'acceso') return <LoginScreen key={`${accessMode}-${accessPlan}`} initialMode={accessMode} initialPlan={accessPlan} notice={paymentReturn ? 'Cuando Izipay confirme el pago, prepararemos tu cuenta y te avisaremos por correo cuando puedas entrar. Si quedó pendiente, retómalo desde el registro con el mismo correo y contraseña.' : undefined} onBack={() => void go('inicio')} onReady={onReady} />;
 
   return (
     <div className="public-fine min-h-screen bg-[#f4f8f7] text-sabero-navy">
@@ -95,9 +101,14 @@ export function PublicSite({ onReady, initialView = 'inicio' }: { onReady: () =>
       </header>
 
       <main>
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-sabero-mist px-5 py-2.5 text-center text-sm text-sabero-navy">
+          <span className="font-bold">7 días gratis para tu empresa</span>
+          <button type="button" className="inline-flex items-center gap-1.5 font-semibold text-blue-700 hover:underline" onClick={() => void go('acceso', 'register', 'trial')}>Empezar sin tarjeta <ArrowRight aria-hidden="true" className="h-4 w-4" /></button>
+        </div>
         {view === 'inicio' && <HomeView go={go} />}
         {view === 'nosotros' && <About go={go} />}
         {view === 'planes' && <Plans go={go} />}
+        {view === 'casos' && <BusinessStories go={go} />}
       </main>
 
       <SiteFooter go={go} />
@@ -122,6 +133,7 @@ function SiteFooter({ go }: { go: PublicGo }) {
             <li><NavLink target="inicio" go={go} className={linkClass}>Inicio</NavLink></li>
             <li><NavLink target="nosotros" go={go} className={linkClass}>Nosotros</NavLink></li>
             <li><NavLink target="planes" go={go} className={linkClass}>Planes y precios</NavLink></li>
+            <li><NavLink target="casos" go={go} className={linkClass}>Historias</NavLink></li>
             <li><button type="button" className={linkClass} onClick={() => void go('acceso')}>Iniciar sesión</button></li>
           </ul>
         </nav>
@@ -135,14 +147,17 @@ function SiteFooter({ go }: { go: PublicGo }) {
         </nav>
         <div>
           <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-200">Empieza hoy</p>
-          <p className="mt-4 text-sm leading-6 text-blue-100/80">Planes mensuales desde US$7. Solicita acceso y nuestro equipo te acompaña.</p>
-          <Button className="mt-4" onClick={() => void go('acceso', 'register')}>Solicitar acceso</Button>
+          <p className="mt-4 text-sm leading-6 text-blue-100/80">Prueba gratis 7 días con las funciones del Básico. Los planes pagos empiezan en US$7 al mes.</p>
+          <Button className="mt-4" onClick={() => void go('acceso', 'register', 'trial')}>Empezar prueba</Button>
         </div>
       </div>
       <div className="border-t border-white/10 px-5 py-5">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 text-xs text-blue-200/80">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-start justify-between gap-4 text-xs leading-relaxed text-blue-200/80">
           <p>© {new Date().getFullYear()} {legal.operator}. Todos los derechos reservados.</p>
-          <p className="max-w-2xl">WhatsApp y Meta son marcas de Meta Platforms, Inc.; Google Calendar y Google Drive, de Google LLC; OpenAI y Claude, de sus respectivos titulares. Se muestran solo para indicar compatibilidad; SABERO AI no está afiliado ni respaldado por ellas.</p>
+          <div className="max-w-2xl space-y-1">
+            <p className="font-semibold text-blue-100">SABERO AI es partner de Meta para WhatsApp Business.</p>
+            <p>WhatsApp y Meta son marcas de Meta Platforms, Inc. Google Calendar y Google Drive son marcas de Google LLC. OpenAI y Claude son marcas de sus respectivos titulares.</p>
+          </div>
         </div>
       </div>
     </footer>
@@ -212,36 +227,53 @@ function About({ go }: { go: PublicGo }) {
 
 function Plans({ go }: { go: PublicGo }) {
   return (
-    <section className="mx-auto max-w-7xl px-5 py-16">
-      <Reveal className="mx-auto max-w-3xl text-center">
-        <Eyebrow>Planes</Eyebrow>
-        <h1 className="mt-2 text-4xl font-black tracking-[-0.03em] sm:text-5xl">Elige el plan que crece contigo</h1>
-        <p className="mt-4 text-base leading-7 text-slate-600">Todos incluyen tu agente de ventas en WhatsApp. Cambia de plan cuando tu negocio lo necesite.</p>
-      </Reveal>
-      <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-5">
-        {publicPlans.map((plan, index) => (
-          <Reveal key={plan.id} delay={index * 0.08} className="h-full">
-            <article className={`relative flex h-full flex-col rounded-[24px] border bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-enterprise ${plan.highlight ? 'border-sabero-electric shadow-neon' : 'border-sabero-line'}`}>
-              {plan.highlight && <span className="absolute -top-3 left-6 rounded-sm bg-sabero-electric px-3 py-1 text-[10px] font-black uppercase tracking-[0.16em] text-white">Recomendado</span>}
-              <h2 className="text-xl font-black">{plan.name}</h2>
-              <p className="mt-1 text-sm font-semibold text-sabero-electric">{plan.tagline}</p>
-              <p className="mt-5 flex items-end gap-1"><span className="text-4xl font-black tracking-[-0.03em]">US${plan.price}</span><span className="pb-1 text-sm text-slate-500">/ mes</span></p>
-              <p className="mt-4 text-sm leading-6 text-slate-600">{plan.description}</p>
-              <div className="mt-5 rounded-2xl bg-sabero-mist p-4">
-                <p className="flex items-start gap-2 text-sm font-bold"><ImageIcon className="mt-0.5 h-4 w-4 shrink-0 text-sabero-electric" />{plan.images}</p>
-                <p className="mt-3 flex items-start gap-2 text-sm font-bold"><LifeBuoy className="mt-0.5 h-4 w-4 shrink-0 text-sabero-crimson" />{plan.support.title}</p>
-                <p className="mt-1 pl-6 text-xs leading-5 text-slate-500">{plan.support.detail}</p>
-              </div>
-              <ul className="mt-5 grid gap-2 text-sm text-slate-600">
-                {planBenefits.map(item => <li key={item} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />{item}</li>)}
-              </ul>
-              <Button variant={plan.highlight ? 'primary' : 'ghost'} className="mt-6 w-full" onClick={() => void go('acceso', 'register', plan.id)}>Elegir {plan.name}</Button>
-            </article>
-          </Reveal>
-        ))}
-      </div>
-      <div className="mx-auto mt-8 max-w-3xl text-center text-xs leading-5 text-slate-500">
-        {planNotes.map(note => <p key={note}>{note}</p>)}
+    <section className="relative isolate overflow-hidden bg-[#f4f8f7]">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[31rem] bg-[radial-gradient(ellipse_at_top,#d8f4ef,transparent_65%),linear-gradient(#edf6fc,transparent)]" />
+      <div className="mx-auto max-w-[88rem] px-5 pb-14 pt-12 sm:px-8 sm:pb-20 sm:pt-20">
+        <Reveal className="mx-auto max-w-3xl text-center text-sabero-navy">
+          <h1 className="text-balance text-4xl font-black tracking-[-0.05em] sm:text-6xl">Planes para vender por WhatsApp</h1>
+          <p className="mx-auto mt-5 max-w-xl text-pretty text-base leading-7 text-slate-600">Elige el plan según el volumen de imágenes que reciben tus conversaciones y el soporte que necesita tu equipo.</p>
+        </Reveal>
+        <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:mt-14 xl:grid-cols-5">
+          {publicPlans.map((plan, index) => (
+            <Reveal key={plan.id} delay={index * 0.08} className="h-full">
+              <article className={`relative flex h-full min-w-0 flex-col rounded-[1.75rem] border p-5 transition-shadow hover:shadow-enterprise ${plan.highlight ? 'border-sabero-navy bg-sabero-navy text-white shadow-[0_18px_36px_rgba(10,30,60,0.16)]' : 'border-slate-200 bg-white text-sabero-navy shadow-sm'}`}>
+                <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <h2 className="text-xl font-black tracking-tight">{plan.name}</h2>
+                  {plan.highlight && <span className="rounded-full bg-sabero-cyan/15 px-2.5 py-1 text-[11px] font-bold text-sabero-cyan">Recomendado</span>}
+                </div>
+                <p className={`mt-2 text-sm leading-5 xl:min-h-10 ${plan.highlight ? 'text-blue-100' : 'text-slate-600'}`}>{plan.tagline}</p>
+                <p className="mt-5 flex flex-wrap items-baseline gap-x-2"><span className="text-[2.75rem] font-black leading-none tracking-[-0.06em] tabular-nums">${plan.price}</span><span className={`text-xs font-semibold ${plan.highlight ? 'text-blue-100' : 'text-slate-500'}`}>{plan.id === 'trial' ? 'USD / 7 días' : 'USD / mes'}</span></p>
+                <ul className={`mb-6 mt-5 grid gap-4 border-t pt-5 text-sm leading-5 ${plan.highlight ? 'border-white/15' : 'border-slate-100'}`}>
+                  <li className="flex items-start gap-2.5"><Users aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${plan.highlight ? 'text-sabero-cyan' : 'text-sabero-electric'}`} /><span className="font-semibold">{plan.contacts}</span></li>
+                  <li className="flex items-start gap-2.5"><ImageIcon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${plan.highlight ? 'text-sabero-cyan' : 'text-sabero-electric'}`} /><span className="font-semibold">{plan.images}</span></li>
+                  <li className="flex items-start gap-2.5"><LifeBuoy aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${plan.highlight ? 'text-sabero-cyan' : 'text-sabero-electric'}`} /><div><p className="font-semibold">{plan.support.title}</p><p className={`mt-1 text-xs leading-5 ${plan.highlight ? 'text-blue-100' : 'text-slate-600'}`}>{plan.support.detail}</p></div></li>
+                </ul>
+                <div className="mt-auto">
+                  <Button variant={plan.highlight || plan.id === 'trial' ? 'primary' : 'ghost'} className="w-full justify-between" onClick={() => void go('acceso', 'register', plan.id)}>{plan.id === 'trial' ? 'Empezar gratis' : `Elegir ${plan.name}`}<ArrowRight className="ml-2 h-4 w-4 shrink-0" aria-hidden="true" /></Button>
+                </div>
+              </article>
+            </Reveal>
+          ))}
+        </div>
+        <div className="mt-8 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
+          <div className="rounded-[1.75rem] border border-slate-200 bg-white p-5 sm:p-6">
+            <h2 className="font-black text-sabero-navy">Incluido en todos los planes</h2>
+            <ul className="mt-4 grid gap-x-5 gap-y-3 text-sm leading-5 text-slate-700 sm:grid-cols-2">
+              {planBenefits.map(item => <li key={item} className="flex items-start gap-2"><Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />{item}</li>)}
+            </ul>
+          </div>
+          <div className="flex items-start gap-4 rounded-[1.75rem] border border-slate-200 bg-white p-5 sm:p-6">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-sabero-mist text-sabero-electric"><CreditCard className="h-5 w-5" aria-hidden="true" /></span>
+            <div>
+              <h2 className="font-black text-sabero-navy">Paga en USD con Izipay</h2>
+              <p className="mt-1 text-sm leading-6 text-slate-600">Empieza con 7 días gratis, sin tarjeta. Al terminar la prueba, elige un plan desde tu panel. Izipay acepta tarjetas internacionales y activa tu plan en cuanto confirma el pago.</p>
+            </div>
+          </div>
+        </div>
+        <div className="mx-auto mt-8 max-w-3xl text-center text-xs leading-5 text-slate-500">
+          {planNotes.map(note => <p key={note}>{note}</p>)}
+        </div>
       </div>
     </section>
   );

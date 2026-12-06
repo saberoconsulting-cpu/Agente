@@ -31,10 +31,16 @@ export class ApiKeyGuard implements CanActivate {
 
     const payload = this.auth.verifyAccessToken(token);
     await this.auth.meForPayload(payload);
-    await this.tenants.ensure(payload.company_id);
+    const expiredTrial = this.tenants.trialExpired(payload.company_id);
+    if (expiredTrial) {
+      const path = request.path.replace(/^\/api\/v1/, '').replace(/\/$/, '');
+      const allowed = request.method === 'GET' && ['/auth/me', '/dashboard/summary', '/platform/capabilities', '/platform/plan'].includes(path)
+        || request.method === 'POST' && ['/auth/logout', '/platform/trial/checkout'].includes(path);
+      if (!allowed) throw new ForbiddenException('Tu plan terminó. Elige un plan para reactivar tu cuenta.');
+    }
     tenantContext.enterWith({ companyId: payload.company_id });
     this.platform.assertCompany(payload.company_id);
-    if (this.platform.managed) await this.platform.company();
+    if (this.platform.managed && !expiredTrial) await this.platform.company();
     (request as Request & { user?: unknown }).user = payload;
     // Controllers created before tenant context existed still receive company_id from
     // query/body. Override it centrally so client input can never select another tenant.

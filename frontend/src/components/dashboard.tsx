@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Bot, Brain, Building2, CalendarClock, KeyRound, Link2, LogOut, MessageSquareText, Menu, Settings2, Target, Users, Gauge, RefreshCw, X } from 'lucide-react';
+import { BarChart3, Bot, Brain, Building2, CalendarClock, CreditCard, ShoppingBag, KeyRound, Link2, LockKeyhole, LogOut, MessageSquareText, Menu, Settings2, Target, Users, Gauge, RefreshCw, X } from 'lucide-react';
 import { Companies } from '@/features/dashboard/companies';
 import { RecordPermissions } from '@/components/list-controls';
 import { AccessRequests } from '@/features/dashboard/access-requests';
@@ -12,11 +12,14 @@ import Image from 'next/image';
 import { Templates } from '@/features/templates/templates';
 import { Contacts } from '@/features/dashboard/contacts';
 import { Usage } from '@/features/dashboard/usage';
-import { apiRequest, clearToken, SessionUser } from '@/lib/api';
+import { apiRequest, clearToken, SessionUser, TRIAL_ENDED_EVENT } from '@/lib/api';
 import type { AgentSettings, DashboardSummary, DriveFile, Opportunity, OpportunityFollowupDraft } from '@/lib/types';
 import { Button, StatusPill } from '@/components/ui';
 import { Access, AgentConfig, Analytics, Knowledge, Links, Opportunities, Overview } from '@/features/dashboard/views';
 import { useActionConfirmation } from '@/components/action-confirmation';
+import { PlanSubscription } from './plan-subscription';
+import { Catalog } from '@/features/catalog/catalog';
+import { MyPlan, PlanCountdown, type PlanInfo, type PlanUsage } from '@/features/dashboard/my-plan';
 
 const views = [
   ['companies', 'Empresas · SABERO', Building2],
@@ -30,13 +33,24 @@ const views = [
   ['templates', 'Plantillas', MessageSquareText],
   ['knowledge', 'Conocimiento', Brain],
   ['agent', 'Agente comercial', Settings2],
+  ['catalog', 'Catálogo', ShoppingBag],
+  ['plan', 'Mi plan', CreditCard],
   ['access', 'Accesos', KeyRound],
 ] as const;
 
 export function DashboardApp({ onLogout }: { onLogout: () => void }) {
   const { confirm, confirmDiscard, hasUnsavedChanges, resetDirty } = useActionConfirmation();
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [view, setView] = useState<(typeof views)[number][0]>('overview');
+  const [requestedView, setView] = useState<(typeof views)[number][0]>('overview');
+  const [clock, setClock] = useState(Date.now);
+  const [showPlans, setShowPlans] = useState(false);
+  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
+  const [planInfo, setPlanInfo] = useState<PlanInfo | null>(null);
+  const [planLoading, setPlanLoading] = useState(true);
+  const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
+  const [showRenew, setShowRenew] = useState(false);
+  const [renewPlan, setRenewPlan] = useState<string | undefined>();
+  const [renewalNotice, setRenewalNotice] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +66,10 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
   const [focusedOpportunity, setFocusedOpportunity] = useState<string | null>(null);
   const [googleConnectionResult, setGoogleConnectionResult] = useState<{ok:boolean;message:string}|null>(null);
   const companyId = user?.company_id || 'sabero';
+  const trialEnd = user?.trial_expires_at ? Date.parse(user.trial_expires_at) : Infinity;
+  const trialExpired = trialEnd <= clock;
+  // Hasta conocer la sesión (y si la prueba terminó) no se monta ninguna sección que pida datos al servidor.
+  const view = !user || trialExpired ? 'overview' : requestedView;
 
   const pushLog = useCallback((message: string) => {
     setLog((items) => [`${new Date().toLocaleTimeString()}  ${message}`, ...items].slice(0, 12));
@@ -84,6 +102,11 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
   const bootstrap = useCallback(async () => {
     const current = await apiRequest<SessionUser>('/auth/me');
     setUser(current);
+    setClock(Date.now());
+    if (current.trial_expires_at && Date.parse(current.trial_expires_at) <= Date.now()) {
+      await loadSummary();
+      return;
+    }
     const results = await Promise.allSettled([
       loadSummary(),
       loadSettings(current.company_id),
@@ -95,9 +118,60 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
     if (results.some(result => result.status === 'rejected')) throw new Error('Algunos datos no se pudieron cargar. Actualiza para volver a intentarlo.');
   }, [loadSummary, loadSettings, loadFiles, loadUsers, loadOpportunities, loadFollowupDrafts]);
 
+  const loadPlan = useCallback(async () => {
+    try { const info = await apiRequest<PlanInfo>('/platform/plan'); setPlanInfo(info); return info; }
+    catch { return null; }
+    finally { setPlanLoading(false); }
+  }, []);
+
+  useEffect(() => { if (user) void loadPlan(); }, [user, loadPlan]);
+  useEffect(() => {
+    if (user && !trialExpired) void apiRequest<PlanUsage>('/plan-usage').then(setPlanUsage).catch(() => undefined);
+  }, [user, trialExpired, view]);
+
+  // After paying, the platform extends the plan within seconds: keep checking until the end date moves.
+  const watchRenewal = useCallback((previousEnd: string | null) => {
+    setRenewalNotice('Pago confirmado. Estamos actualizando tu plan; en unos segundos verás la nueva fecha.');
+    let tries = 0;
+    const poll = window.setInterval(async () => {
+      tries += 1;
+      const info = await loadPlan();
+      if ((info && info.expires_at !== previousEnd) || tries >= 24) {
+        window.clearInterval(poll);
+        if (info && info.expires_at !== previousEnd) { setRenewalNotice('Tu plan se renovó correctamente.'); void bootstrap().catch(() => {}); }
+        else setRenewalNotice('El pago está confirmado. Si no ves el cambio en unos minutos, actualiza la página.');
+      }
+    }, 5000);
+  }, [loadPlan, bootstrap]);
+
   useEffect(() => {
     void bootstrap().catch(reason => setError(reason instanceof Error ? reason.message : 'No se pudo cargar el panel.'));
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!Number.isFinite(trialEnd)) return;
+    if (trialExpired) {
+      setView('overview');
+      const poll = window.setInterval(() => void apiRequest<SessionUser>('/auth/me').then(current => {
+        if (!current.trial_expires_at || Date.parse(current.trial_expires_at) > Date.now()) void bootstrap().catch(() => {});
+      }).catch(() => {}), 5000);
+      return () => window.clearInterval(poll);
+    }
+    const timer = window.setTimeout(() => setClock(Date.now()), Math.max(0, trialEnd - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [bootstrap, trialEnd, trialExpired]);
+
+  // Si el servidor avisa que la prueba terminó, se actualiza la sesión en silencio y se muestran los planes.
+  useEffect(() => {
+    const onEnded = () => { setError(''); void bootstrap().catch(() => {}); };
+    window.addEventListener(TRIAL_ENDED_EVENT, onEnded);
+    return () => window.removeEventListener(TRIAL_ENDED_EVENT, onEnded);
+  }, [bootstrap]);
+
+  // En cuanto la prueba termina (al entrar o con la sesión abierta) se abre la elección de plan.
+  useEffect(() => {
+    if (trialExpired && !paymentConfirmed) setShowPlans(true);
+  }, [trialExpired, paymentConfirmed]);
 
   useEffect(() => {
     void apiRequest<{ platform_admin: boolean }>('/platform/capabilities').then(capabilities => {
@@ -138,6 +212,11 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
   }, [onLogout]);
 
   const navigateTo = useCallback(async (nextView: (typeof views)[number][0]) => {
+    if (trialExpired && nextView !== 'overview') {
+      setMenuOpen(false);
+      setShowPlans(true);
+      return;
+    }
     if (nextView === view) {
       setMenuOpen(false);
       return;
@@ -146,7 +225,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
     if (!canLeave) return;
     setView(nextView);
     setMenuOpen(false);
-  }, [confirmDiscard, view]);
+  }, [confirmDiscard, trialExpired, view]);
 
   const requestSignOut = useCallback(async () => {
     const accepted = await confirm({
@@ -193,21 +272,22 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
           </button>
         </div>
         <nav id="dashboard-navigation" className="dashboard-navigation mt-5 min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain">
-          {views.filter(([key]) => !['companies','requests'].includes(key) || platformAdmin).map(([key, label, Icon]) => (
+          {views.filter(([key]) => (!['companies','requests'].includes(key) || platformAdmin) && (key !== 'catalog' || settings?.settings?.catalog_enabled)).map(([key, label, Icon]) => (
             <div key={key} className={sidebarCollapsed ? 'xl:[&>p]:hidden' : ''}>
             {key === 'companies' && <p className="mb-3 px-4 text-xs font-semibold uppercase tracking-wider text-blue-200/70">Administración</p>}
             {key === 'overview' && platformAdmin && <p className="mb-3 mt-5 px-4 text-xs font-semibold uppercase tracking-wider text-blue-200/70">Mi empresa</p>}
             {key === 'links' && <p className="mb-3 mt-5 px-4 text-xs font-semibold uppercase tracking-wider text-blue-200/70">Configuración</p>}
             <button
               key={key}
-              aria-label={label}
+              aria-label={trialExpired && key !== 'overview' ? `${label} bloqueado` : label}
               aria-current={view === key ? 'page' : undefined}
               title={sidebarCollapsed ? label : undefined}
               onClick={() => void navigateTo(key)}
-              className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-2.5 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'xl:justify-center xl:px-0' : ''} ${view === key ? 'bg-sabero-electric text-white' : 'text-blue-100 hover:bg-white/10'}`}
+              className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-2.5 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'xl:justify-center xl:px-0' : ''} ${view === key ? 'bg-sabero-electric text-white' : trialExpired ? 'text-blue-100/65 hover:bg-white/10' : 'text-blue-100 hover:bg-white/10'}`}
             >
               <Icon className="h-5 w-5 shrink-0" />
               <span className={sidebarCollapsed ? 'xl:hidden' : ''}>{label}</span>
+              {trialExpired && key !== 'overview' && <LockKeyhole aria-hidden="true" className={`ml-auto h-4 w-4 shrink-0 ${sidebarCollapsed ? 'xl:hidden' : ''}`} />}
             </button>
             </div>
           ))}
@@ -248,7 +328,16 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
           {view === 'requests' && platformAdmin && <AccessRequests adminCompanyId={companyId} />}
           {view === 'contacts' && <Contacts onOpportunity={id => {setFocusedOpportunity(id);void navigateTo('opportunities');}} />}
           {view === 'usage' && <Usage />}
-          {view === 'overview' && <Overview summary={summary} settings={settings} user={user} opportunities={opportunities} log={log} drafts={followupDrafts} canOperate={canOperate} reload={reloadCommercial} navigate={next => void navigateTo(next)} />}
+          {view === 'overview' && user && (trialExpired ? <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
+            <h1 className="text-3xl font-black text-sabero-navy">Tu panel</h1>
+            <p role="status" className="mt-3 text-sm leading-6 text-slate-600">{paymentConfirmed ? 'Pago confirmado. Estamos reactivando tu cuenta.' : `${planInfo?.plan && planInfo.plan !== 'trial' ? 'Tu plan terminó' : 'Tu prueba terminó'}. Puedes consultar este resumen. Tu agente y las demás secciones se reactivarán cuando Izipay confirme el pago.`}</p>
+            {!paymentConfirmed&&<Button className="mt-5" onClick={()=>setShowPlans(true)}>Ver planes</Button>}
+            <dl className="mt-6 grid gap-3 sm:grid-cols-3">
+              {([['Contactos',summary?.metrics.leads],['Conversaciones',summary?.metrics.conversations],['Oportunidades abiertas',summary?.opportunities?.open]] as const).map(([label,value])=><div key={label} className="rounded-2xl border border-slate-200 p-4"><dt className="text-sm text-slate-600">{label}</dt><dd className="mt-2 text-2xl font-bold text-sabero-navy">{value ?? '—'}</dd></div>)}
+            </dl>
+          </div> : <><PlanCountdown info={planInfo} onOpen={() => void navigateTo('plan')} /><Overview summary={summary} settings={settings} user={user} opportunities={opportunities} log={log} drafts={followupDrafts} canOperate={canOperate} reload={reloadCommercial} navigate={next => void navigateTo(next)} /></>)}
+          {view === 'catalog' && <Catalog canEdit={canOperate} />}
+          {view === 'plan' && <>{renewalNotice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">{renewalNotice}</p>}<MyPlan info={planInfo} usage={planUsage} loading={planLoading} owner={user?.role === 'owner'} onRenew={plan => { setRenewPlan(plan); setShowRenew(true); }} /></>}
           {view === 'analytics' && <Analytics summary={summary} opportunities={opportunities} />}
           {view === 'knowledge' && <SettingsFrame view="knowledge"><Knowledge companyId={companyId} files={files} reload={loadFiles} pushLog={pushLog} /></SettingsFrame>}
           {view === 'agent' && <SettingsFrame view="agent"><AgentConfig companyId={companyId} settings={settings} reload={loadSettings} pushLog={pushLog} /></SettingsFrame>}
@@ -261,6 +350,15 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
         </div>
         <footer className="px-5 pb-8"><LegalLinks /></footer>
       </section>
+      {showPlans && trialExpired && <PlanSubscription owner={user?.role==='owner'} onClose={()=>setShowPlans(false)} onPaid={()=>{
+        setShowPlans(false);
+        setPaymentConfirmed(true);
+        void bootstrap().catch(()=>{});
+      }}/>}
+      {showRenew && !trialExpired && <PlanSubscription owner={user?.role==='owner'} onlyPlan={renewPlan} onClose={()=>setShowRenew(false)} onPaid={()=>{
+        setShowRenew(false);
+        watchRenewal(planInfo?.expires_at ?? null);
+      }}/>}
       <Script src="https://accounts.google.com/gsi/client" strategy="afterInteractive" />
       <Script src="https://apis.google.com/js/api.js" strategy="afterInteractive" />
     </main></RecordPermissions.Provider>

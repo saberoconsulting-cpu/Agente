@@ -18,7 +18,7 @@ export class PasswordRecoveryService {
   private async forEmail<T>(email: string, work: () => Promise<T>): Promise<T> {
     const routed = await this.tenants.companyForEmail(email);
     const companyId = routed ?? this.tenants.defaultCompanyId;
-    await this.tenants.ensure(companyId);
+    await this.tenants.ensure(companyId, true);
     return tenantContext.run({ companyId }, work);
   }
 

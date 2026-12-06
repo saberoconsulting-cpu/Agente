@@ -11,6 +11,7 @@ interface TenantConnection {
   databaseUrl: string;
   prismaUrl: string;
   expires: number;
+  trialEnds?: number;
 }
 
 /**
@@ -45,9 +46,12 @@ export class TenantService implements OnModuleDestroy {
   }
 
   /** Warms the connection cache and creates the tenant pool/client. Must be awaited before sync getters are used. */
-  async ensure(companyId?: string | null): Promise<void> {
+  async ensure(companyId?: string | null, allowExpiredTrial = false): Promise<void> {
     if (!this.isRouted(companyId)) return;
     const connection = await this.connectionFor(companyId);
+    if (!allowExpiredTrial && this.trialExpired(companyId)) {
+      throw new ServiceUnavailableException('Tu plan terminó. Elige un plan para reactivar tu cuenta.');
+    }
     if (!this.pools.has(companyId)) {
       this.pools.set(companyId, new Pool({
         connectionString: connection.databaseUrl,
@@ -60,6 +64,15 @@ export class TenantService implements OnModuleDestroy {
       this.evictIfNeeded();
       this.clients.set(companyId, new PrismaClient({ datasources: { db: { url: connection.prismaUrl } } }));
     }
+  }
+
+  trialEndsAt(companyId: string): number | undefined {
+    return this.connections.get(companyId)?.trialEnds;
+  }
+
+  trialExpired(companyId: string): boolean {
+    const end = this.trialEndsAt(companyId);
+    return end !== undefined && end <= Date.now();
   }
 
   /** Default tenant plus every routed tenant initialized in this process. */
@@ -123,15 +136,18 @@ export class TenantService implements OnModuleDestroy {
       const prismaUrl = new URL(data.database_url);
       prismaUrl.searchParams.set('schema', 'agent');
       prismaUrl.searchParams.set('connection_limit', '5');
+      const trialEnds = data.trial_expires_at ? Date.parse(data.trial_expires_at) : undefined;
       const entry: TenantConnection = {
         databaseUrl: data.database_url,
         prismaUrl: prismaUrl.toString(),
-        expires: Date.now() + CONNECTION_TTL_MS,
+        expires: trialEnds === undefined ? Date.now() + CONNECTION_TTL_MS :
+          trialEnds <= Date.now() ? Date.now() + 5_000 : Math.min(trialEnds, Date.now() + CONNECTION_TTL_MS),
+        trialEnds,
       };
       this.connections.set(companyId, entry);
       return entry;
     } catch (error) {
-      if (hit) {
+      if (hit && (!axios.isAxiosError(error) || ![404,409].includes(error.response?.status ?? 0))) {
         this.logger.warn(`Using stale connection for tenant ${companyId}`);
         return hit;
       }

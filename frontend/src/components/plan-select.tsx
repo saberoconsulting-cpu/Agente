@@ -1,82 +1,40 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronDown, ImageIcon, LifeBuoy } from 'lucide-react';
+import { useId } from 'react';
+import { Check, ImageIcon, LifeBuoy, Users } from 'lucide-react';
 import { publicPlans } from '@/content/plans';
 
-/** Accessible custom select for plans: keyboard (arrows, Home/End, Enter, Escape), click-outside close, no native popup. */
+/** Every plan, visible at once as selectable cards: the free trial (7 days, Básico features) and all paid plans, always enabled. */
 export function PlanSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const root = useRef<HTMLDivElement>(null);
-  const listId = useId();
-  const selected = publicPlans.find(plan => plan.id === value);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
-
-  function openList() {
-    setActive(Math.max(0, publicPlans.findIndex(plan => plan.id === value)));
-    setOpen(true);
-  }
-  function choose(index: number) {
-    onChange(publicPlans[index].id);
-    setOpen(false);
-  }
-  function onKeyDown(event: React.KeyboardEvent) {
-    if (event.key === 'Escape') { setOpen(false); return; }
-    if (event.key === 'Tab') { setOpen(false); return; }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(event.key)) return;
-    event.preventDefault();
-    if (!open) { openList(); return; }
-    if (event.key === 'ArrowDown') setActive(index => Math.min(publicPlans.length - 1, index + 1));
-    else if (event.key === 'ArrowUp') setActive(index => Math.max(0, index - 1));
-    else if (event.key === 'Home') setActive(0);
-    else if (event.key === 'End') setActive(publicPlans.length - 1);
-    else choose(active);
-  }
-
+  const name = useId();
   return (
-    <div ref={root} className="relative text-sm font-semibold text-slate-600">
-      <span id={`${listId}-label`}>Plan que quieres contratar</span>
-      <button type="button" role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={listId} aria-labelledby={`${listId}-label`}
-        aria-activedescendant={open ? `${listId}-${active}` : undefined}
-        onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKeyDown}
-        className={`mt-2 flex h-14 w-full items-center gap-3 rounded-2xl border bg-slate-50 px-4 text-left outline-none transition ${open ? 'border-sabero-electric ring-2 ring-sabero-electric/10' : 'border-slate-200 focus-visible:border-sabero-electric focus-visible:ring-2 focus-visible:ring-sabero-electric/10'}`}>
-        {selected ? (
-          <span className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className="text-base font-bold text-sabero-navy">{selected.name}</span>
-            <span className="truncate text-xs font-medium text-slate-500">US${selected.price}/mes · {selected.imagesShort}</span>
-          </span>
-        ) : <span className="flex-1 text-base font-normal text-slate-400">Elige tu plan</span>}
-        <ChevronDown className={`h-5 w-5 shrink-0 text-sabero-electric transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <ul id={listId} role="listbox" aria-labelledby={`${listId}-label`} className="absolute z-30 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_20px_50px_rgba(10,30,60,0.16)]">
-          {publicPlans.map((plan, index) => (
-            <li key={plan.id} id={`${listId}-${index}`} role="option" aria-selected={plan.id === value}
-              onMouseEnter={() => setActive(index)} onMouseDown={event => event.preventDefault()} onClick={() => choose(index)}
-              className={`flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 ${index === active ? 'bg-sabero-mist' : ''}`}>
+    <fieldset className="text-sm font-semibold text-slate-600">
+      <legend>Elige cómo quieres empezar</legend>
+      <p className="mt-1 text-xs font-normal leading-5 text-slate-500">La prueba gratis dura solo 7 días y trae las funciones del plan Básico. Si prefieres, puedes contratar un plan de pago desde hoy.</p>
+      <div className="mt-3 grid gap-2.5">
+        {publicPlans.map(plan => {
+          const selected = plan.id === value;
+          const trial = plan.id === 'trial';
+          return (
+            <label key={plan.id} className={`relative flex cursor-pointer gap-3 rounded-2xl border p-4 transition focus-within:ring-2 focus-within:ring-sabero-electric/20 ${selected ? 'border-sabero-electric bg-sabero-mist' : 'border-slate-200 bg-slate-50 hover:border-sabero-electric/60'}`}>
+              <input type="radio" name={name} value={plan.id} checked={selected} onChange={() => onChange(plan.id)} className="sr-only" />
+              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? 'border-sabero-electric bg-sabero-electric text-white' : 'border-slate-300 bg-white'}`}>{selected && <Check className="h-3 w-3" />}</span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-baseline gap-2"><span className="text-sm font-bold text-sabero-navy">{plan.name}</span><span className="text-xs font-semibold text-sabero-electric">US${plan.price}/mes</span></span>
-                <span className="block truncate text-xs font-normal text-slate-500">{plan.imagesShort} · {plan.support.title}</span>
+                <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <span className="text-base font-bold text-sabero-navy">{plan.name}{plan.highlight && <span className="ml-2 rounded-full bg-sabero-crimson px-2 py-0.5 align-middle text-[10px] font-bold uppercase text-white">Popular</span>}</span>
+                  <span className="text-sm font-bold text-sabero-electric">{trial ? 'Gratis · solo 7 días' : `US$${plan.price}/mes`}</span>
+                </span>
+                <span className="mt-1 block text-xs font-normal leading-5 text-slate-600">{plan.tagline}</span>
+                <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-sabero-navy">
+                  <span className="flex items-center gap-1.5"><Users aria-hidden="true" className="h-3.5 w-3.5 text-sabero-electric" />{plan.contactsShort}</span>
+                  <span className="flex items-center gap-1.5"><ImageIcon aria-hidden="true" className="h-3.5 w-3.5 text-sabero-electric" />{plan.imagesShort}</span>
+                  <span className="flex items-center gap-1.5"><LifeBuoy aria-hidden="true" className="h-3.5 w-3.5 text-sabero-crimson" />{plan.support.title}</span>
+                </span>
               </span>
-              {plan.id === value && <Check className="h-4 w-4 shrink-0 text-sabero-electric" />}
-            </li>
-          ))}
-        </ul>
-      )}
-      {selected && (
-        <div className="mt-4 rounded-xl border border-sabero-electric/25 bg-sabero-mist/70 p-4 font-normal">
-          <p className="text-sm leading-6 text-slate-600">{selected.description}</p>
-          <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-sabero-navy"><ImageIcon className="h-4 w-4 text-sabero-electric" />{selected.images}</p>
-          <p className="mt-1.5 flex items-center gap-2 text-xs font-semibold text-sabero-navy"><LifeBuoy className="h-4 w-4 text-sabero-crimson" />{selected.support.title}</p>
-        </div>
-      )}
-    </div>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }

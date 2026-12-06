@@ -35,7 +35,7 @@ export const pages = {
   planes: {
     path: '/planes',
     title: 'Planes y precios del agente de ventas con IA',
-    description: 'Elige tu plan mensual desde US$7: agente de ventas en WhatsApp con lectura de imágenes, agenda y seguimiento. Compara Básico, Estándar, Pro, Empresarial e Ilimitado.',
+    description: 'Prueba gratis 7 días el agente de ventas en WhatsApp, con lectura de imágenes, agenda y seguimiento. Los planes pagos empiezan en US$7 al mes.',
   },
   nosotros: {
     path: '/nosotros',

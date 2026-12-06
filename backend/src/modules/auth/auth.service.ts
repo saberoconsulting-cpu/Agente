@@ -27,14 +27,14 @@ export class AuthService {
   async login(email: string, password: string) {
     const routed = await this.tenants.companyForEmail(email);
     const companyId = routed ?? this.tenants.defaultCompanyId;
-    await this.tenants.ensure(companyId);
+    await this.tenants.ensure(companyId, true);
     return tenantContext.run({ companyId }, () => this.loginForTenant(email, password));
   }
 
   private async loginForTenant(email: string, password: string) {
     const user = await this.findUserByEmail(email);
     if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
-      throw new UnauthorizedException('Invalid email or password');
+      throw new UnauthorizedException('Correo o contraseña no válidos');
     }
 
     const expiresInSeconds = this.accessTokenTtl();
@@ -68,7 +68,7 @@ export class AuthService {
   }
 
   async meForPayload(payload: ReturnType<AuthService['verifyAccessToken']>) {
-    await this.tenants.ensure(payload.company_id);
+    await this.tenants.ensure(payload.company_id, true);
     return tenantContext.run({ companyId: payload.company_id }, () => this.meForPayloadInTenant(payload));
   }
 
@@ -94,7 +94,7 @@ export class AuthService {
   }
 
   private async refreshInTenant(refreshToken: string, companyId: string) {
-    await this.tenants.ensure(companyId);
+    await this.tenants.ensure(companyId, true);
     return tenantContext.run({ companyId }, async () => {
       const hash = this.hashToken(refreshToken);
       const sessionRow = await this.prisma.authSession.findFirst({ where: { refreshTokenHash: hash, revokedAt: null, expiresAt: { gt: new Date() } } });
@@ -114,14 +114,14 @@ export class AuthService {
   async logout(token?: string) {
     const payload = token ? this.verifyAccessToken(token) : null;
     if (!payload?.sid) return;
-    await this.tenants.ensure(payload.company_id);
+    await this.tenants.ensure(payload.company_id, true);
     await tenantContext.run({ companyId: payload.company_id }, () =>
       this.prisma.authSession.updateMany({ where: { id: payload.sid }, data: { revokedAt: new Date() } }));
   }
 
   async logoutFromPayload(payload: ReturnType<AuthService['verifyAccessToken']>) {
     if (!payload.sid) return;
-    await this.tenants.ensure(payload.company_id);
+    await this.tenants.ensure(payload.company_id, true);
     await tenantContext.run({ companyId: payload.company_id }, () =>
       this.prisma.authSession.updateMany({ where: { id: payload.sid }, data: { revokedAt: new Date() } }));
   }
@@ -185,12 +185,14 @@ export class AuthService {
   }
 
   private safeUser(user: AdminUser) {
+    const trialEnd = this.tenants.trialEndsAt(user.company_id);
     return {
       id: user.id,
       company_id: user.company_id,
       email: user.email,
       role: user.role,
       active: user.active,
+      ...(trialEnd !== undefined ? {trial_expires_at: new Date(trialEnd).toISOString()} : {}),
     };
   }
 

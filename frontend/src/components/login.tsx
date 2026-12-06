@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpenCheck, Building2, CheckCircle2, Eye, EyeOff, Lock, Mail, MessageCircle, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenCheck, Building2, Eye, EyeOff, Lock, Mail, MessageCircle, UserRound } from 'lucide-react';
 import Image from 'next/image';
 import { apiRequest, login } from '@/lib/api';
 import { Brand } from '@/components/brand';
@@ -14,6 +14,7 @@ import {useActionConfirmation,useUnsavedChanges} from '@/components/action-confi
 import {PasswordRecovery} from '@/components/password-recovery';
 import { publicPlans } from '@/content/plans';
 import { PlanSelect } from '@/components/plan-select';
+import { IzipayCheckout, submitIzipayForm, type CheckoutResponse, type EmbeddedCheckout } from '@/components/izipay-checkout';
 
 export function LoginScreen({ onReady, onBack, notice, initialMode = 'login', initialPlan = '' }: { onReady: () => void; onBack?: () => void; notice?: string; initialMode?: 'login' | 'register'; initialPlan?: string }) {
   const {confirmDiscard}=useActionConfirmation();
@@ -29,10 +30,12 @@ export function LoginScreen({ onReady, onBack, notice, initialMode = 'login', in
   const [phone, setPhone] = useState('');
   const [phoneCountry,setPhoneCountry]=useState<CountryCode | ''>('');
   const [website, setWebsite] = useState('');
-  const [plan, setPlan] = useState(publicPlans.some(item => item.id === initialPlan) ? initialPlan : '');
+  const [plan, setPlan] = useState(publicPlans.some(item => item.id === initialPlan) ? initialPlan : 'trial');
   const [received, setReceived] = useState(false);
+  const [embeddedCheckout, setEmbeddedCheckout] = useState<EmbeddedCheckout | null>(null);
   const [step,setStep] = useState<1|2|3>(1);
-  useUnsavedChanges('public-access-form',!received&&Boolean(email.trim()||password||businessName.trim()||contactName.trim()||phone.trim()));
+  // Iniciar sesión no guarda nada: avisar al salir solo tiene sentido en el registro, y evita el aviso del navegador al entrar al panel.
+  useUnsavedChanges('public-access-form',mode==='register'&&!received&&Boolean(email.trim()||password||businessName.trim()||contactName.trim()||phone.trim()));
 
   async function changeMode(){
     if(!await confirmDiscard({title:'¿Cambiar de formulario?',description:'La información que escribiste todavía no se ha enviado. Si cambias ahora, se limpiará el formulario.',confirmLabel:'Cambiar y limpiar',cancelLabel:'Seguir aquí'}))return;
@@ -65,7 +68,15 @@ export function LoginScreen({ onReady, onBack, notice, initialMode = 'login', in
       if (mode === 'register') {
         const normalizedPhone=phoneCountry ? internationalPhone(phone,phoneCountry) : null;
         if(!normalizedPhone){setError('Revisa el número de teléfono y el país elegido.');return;}
-        await apiRequest('/platform/access-requests', {method:'POST',body:JSON.stringify({business_name:businessName,contact_name:contactName,email,phone:normalizedPhone,phone_country:phoneCountry,password,website,plan})});
+        const result = await apiRequest<CheckoutResponse>('/platform/access-requests', {method:'POST',body:JSON.stringify({business_name:businessName,contact_name:contactName,email,phone:normalizedPhone,phone_country:phoneCountry,password,website,plan})});
+        if (result.embeddedCheckout) {
+          setEmbeddedCheckout(result.embeddedCheckout);
+          return;
+        }
+        if (result.checkout) {
+          submitIzipayForm(result.checkout);
+          return;
+        }
         setReceived(true);
       } else {
         await login(email, password);
@@ -77,6 +88,12 @@ export function LoginScreen({ onReady, onBack, notice, initialMode = 'login', in
       setLoading(false);
     }
   }
+
+  if (embeddedCheckout) return <IzipayCheckout checkout={embeddedCheckout} onBack={() => setEmbeddedCheckout(null)} onPaid={() => {
+    setEmbeddedCheckout(null);
+    setReceived(true);
+    setPassword('');
+  }}/>;
 
   return (
     <main className="auth-screen grid min-h-screen grid-cols-1 bg-[#f4f8f7] lg:grid-cols-[1.05fr_0.95fr]">
@@ -159,11 +176,11 @@ export function LoginScreen({ onReady, onBack, notice, initialMode = 'login', in
               {mode === 'login' ? 'Acceso privado' : received ? 'Gracias por tu interés' : 'Acceso empresarial'}
             </p>
             <h2 className={`mt-2 font-black tracking-[-0.03em] text-sabero-navy ${mode === 'register' ? 'text-2xl' : 'text-3xl'}`}>
-              {mode === 'login' ? 'Ingresa a tu centro comercial IA' : received ? 'Solicitud recibida' : 'Solicita acceso para tu empresa'}
+              {mode === 'login' ? 'Ingresa a tu centro comercial IA' : received ? 'Consulta tu correo' : 'Solicita acceso para tu empresa'}
             </h2>
           </div>
           {mode === 'register' && !received && <>
-            {step === 1 && <p className="mt-3 text-sm leading-6 text-slate-500">Cuéntanos de tu negocio. Nuestro equipo revisará tu solicitud.</p>}
+            {step === 1 && <p className="mt-3 text-sm leading-6 text-slate-500">Registra tu empresa para empezar la prueba gratis o comprar un plan en USD.</p>}
             <ol aria-label="Pasos de la solicitud" className="my-4 flex list-none items-center gap-4 p-0">
               {[['1', 'Tu empresa'], ['2', 'Plan'], ['3', 'Contacto']].map(([number, label], index) => <li key={number} aria-current={step === index + 1 ? 'step' : undefined} className="flex flex-1 items-center gap-2.5">
                 <span className={`grid h-7 w-5 shrink-0 place-items-center text-sm font-semibold tabular-nums ${step >= index + 1 ? 'text-sabero-electric' : 'text-slate-400'}`}>{number}</span>
@@ -197,12 +214,13 @@ export function LoginScreen({ onReady, onBack, notice, initialMode = 'login', in
               </button>
             </span>
           </label>}
-          {mode === 'register' && received && <div role="status" className="mt-6"><span className="mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-600"><CheckCircle2 className="h-6 w-6"/></span><p className="text-sm leading-6 text-slate-600">Recibimos la solicitud de <strong>{businessName}</strong> para el plan <strong>{publicPlans.find(item=>item.id===plan)?.name}</strong>. Te escribiremos por <strong>WhatsApp</strong> al número que registraste para coordinar el pago. El acceso se habilita tras confirmar el pago.</p><p className="mt-3 text-xs text-slate-400">Todavía no se ha creado una cuenta activa.</p></div>}
+          {mode === 'register' && received && <p role="status" className="mt-6 text-sm leading-6 text-slate-600">{plan === 'trial' ? '¡Listo! Tu prueba gratis se está activando. En unos instantes inicia sesión con tu correo y la contraseña que acabas de crear. Al terminar los 7 días podrás elegir un plan desde tu panel.' : 'Izipay confirma el pago y el plan se habilita automáticamente. Revisa tu correo para conocer el estado de tu acceso.'}</p>}
+          {mode === 'register' && received && <Button type="button" className="mt-5 w-full" onClick={()=>{setMode('login');setReceived(false);setStep(1);setPassword('');setError('');}}>Iniciar sesión<ArrowRight className="ml-2 h-4 w-4"/></Button>}
           {notice && mode === 'login' && !error && <p role="status" className="mt-4 rounded-xl border border-sabero-electric/30 bg-sabero-mist p-3 text-sm font-semibold text-sabero-navy">{notice}</p>}
           {error && <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm font-bold text-sabero-crimson">{error}</p>}
           {!received && <div className="mt-6 flex items-center gap-3">
             {mode === 'register' && step > 1 && <Button type="button" variant="ghost" aria-label="Volver al paso anterior" onClick={()=>{setStep(step === 3 ? 2 : 1);setError('');}} disabled={loading}><ArrowLeft className="h-4 w-4"/></Button>}
-            <Button disabled={loading} className="flex-1" variant="primary">{loading ? 'Enviando...' : mode === 'login' ? 'Entrar al dashboard' : step < 3 ? 'Continuar' : 'Enviar solicitud'}{mode === 'register' && !loading && <ArrowRight className="ml-2 h-4 w-4"/>}</Button>
+            <Button disabled={loading} className="flex-1" variant="primary">{loading ? 'Enviando...' : mode === 'login' ? 'Entrar al dashboard' : step < 3 ? 'Continuar' : plan === 'trial' ? 'Activar prueba gratis' : 'Continuar a Izipay'}{mode === 'register' && !loading && <ArrowRight className="ml-2 h-4 w-4"/>}</Button>
           </div>}
           <button type="button" disabled={loading} onClick={()=>void changeMode()} className="mt-5 w-full text-sm font-semibold text-sabero-electric hover:text-blue-700 disabled:opacity-50">{mode === 'login' ? 'Solicitar acceso empresarial' : 'Ya tengo acceso'}</button>
           {mode === 'login' && <button type="button" disabled={loading} onClick={()=>setRecovering(true)} className="mt-4 w-full text-sm font-semibold text-slate-600 hover:text-sabero-electric">Olvidé mi contraseña</button>}

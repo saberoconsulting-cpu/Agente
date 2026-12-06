@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { PlansModule } from './plans/plans.module';
+import { CatalogModule } from './catalog/catalog.module';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module';
 import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
@@ -43,6 +45,8 @@ import { TenancyModule } from './tenancy/tenancy.module';
     LeadsModule,
     ConversationsModule,
     AgentSettingsModule,
+    CatalogModule,
+    PlansModule,
     WhatsappModule,
     GoogleIntegrationModule,
     GoogleDriveModule,

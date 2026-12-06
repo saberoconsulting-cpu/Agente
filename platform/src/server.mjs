@@ -6,9 +6,11 @@ import { upsertContact } from './contacts.mjs';
 import { initializeMessages, listMessages, saveMessage, presentMessage, saveReceipt } from './messages.mjs';
 import { decrypt, pageLimit } from './domain.mjs';
 import { adminAuthorized, companyOverview, invalidateCompanyOverview } from './overview.mjs';
-import { listRequests, reviewRequest, submitRequest } from './access-requests.mjs';
+import { listRequests, reviewRequest, submitRequest, trialCheckout } from './access-requests.mjs';
 import { dispatchNotifications,retryNotification } from './access-notifications.mjs';
 import {changeCompanyAccess} from './company-access.mjs';
+import {receivePayment,receiveRestPayment} from './izipay.mjs';
+import { listReviews, submitReview } from './reviews.mjs';
 
 export function createHandler(registry, mongo) {
   return async (req, res) => {
@@ -21,11 +23,17 @@ export function createHandler(registry, mongo) {
         let raw = '';
         for await (const chunk of req) {
           raw += chunk;
-          const limit = url.pathname.includes('access-requests') ? 16 * 1024 : 1024 * 1024;
+          const limit = /access-requests|reviews/.test(url.pathname) ? 16 * 1024 : 1024 * 1024;
           if (Buffer.byteLength(raw) > limit) return send(413, { error: 'Payload too large' });
         }
         try { body = JSON.parse(raw); } catch { return send(400, { error: 'Invalid JSON' }); }
         if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid body' });
+      }
+      if (url.pathname === '/v1/izipay/notification' && req.method === 'POST') {
+        return send(200, await receivePayment(registry, body));
+      }
+      if (url.pathname === '/v1/izipay/result' && req.method === 'POST') {
+        return send(200, await receiveRestPayment(registry, body, true));
       }
       if (url.pathname.startsWith('/v1/admin/access-requests')) {
         const credential = req.headers.authorization?.replace(/^Bearer /, '');
@@ -33,12 +41,18 @@ export function createHandler(registry, mongo) {
         if (url.pathname === '/v1/admin/access-requests' && req.method === 'GET') return send(200, await listRequests(registry));
         const match = url.pathname.match(/^\/v1\/admin\/access-requests\/([a-f0-9-]{36})$/i);
         if (match && req.method === 'DELETE') {
-          const result = await registry.control.query("UPDATE platform_access_requests SET deleted_at=now(),updated_at=now(),status=CASE WHEN status IN ('pending','approved') THEN 'rejected' ELSE status END WHERE id=$1 AND deleted_at IS NULL RETURNING id", [match[1]]);
+          const result = await registry.control.query(`UPDATE platform_access_requests
+            SET deleted_at=now(),updated_at=now(),status=CASE WHEN status IN ('pending','approved') THEN 'rejected' ELSE status END
+            WHERE id=$1 AND deleted_at IS NULL AND
+              (status NOT IN ('pending','approved') OR (reviewed_by IS DISTINCT FROM 'trial' AND
+                (izipay_attempt IS NULL OR izipay_attempt->>'retryable'='true')))
+            RETURNING id`, [match[1]]);
           return send(result.rowCount ? 200 : 404, result.rowCount ? {removed:true} : {error:'Request not found'});
         }
         if (match && req.method === 'POST') {
           if(body.action==='retry_notification')return send(200,await retryNotification(registry,match[1]));
           const result=await reviewRequest(registry,match[1],body);
+          if (body.action === 'activate' && body.company_id === 'auto') return send(200,result);
           // A provider outage must never undo a committed payment or account decision.
           try {await dispatchNotifications(registry,{requestId:match[1],limit:1});} catch {console.error('Application email remains queued');}
           return send(200,result);
@@ -52,14 +66,26 @@ export function createHandler(registry, mongo) {
           const email = String(body?.email || '').trim().toLowerCase();
           if (!email) return send(400, { error: 'email is required' });
           const { rows } = await registry.control.query(
-            "SELECT company_id FROM platform_access_requests WHERE lower(email)=lower($1) AND status='active' AND deleted_at IS NULL ORDER BY activated_at DESC LIMIT 1",
+            "SELECT company_id FROM platform_access_requests WHERE lower(email)=lower($1) AND status IN ('active','approved') AND activated_at IS NOT NULL AND deleted_at IS NULL ORDER BY activated_at DESC LIMIT 1",
             [email]);
           return send(200, { company_id: rows[0]?.company_id || null });
+        }
+        if (url.pathname === '/v1/admin/tenants/trial-checkout' && req.method === 'POST') {
+          return send(200, await trialCheckout(registry, body.company_id, body.email, body.plan));
+        }
+        const planMatch = url.pathname.match(/^\/v1\/admin\/tenants\/([a-z0-9][a-z0-9-]{0,62})\/plan$/);
+        if (planMatch && req.method === 'GET') {
+          const { rows: [plan] } = await registry.control.query(
+            `SELECT c.trial_expires_at AS expires_at,
+              (SELECT r.plan FROM platform_access_requests r WHERE r.company_id=c.id AND r.status IN ('active','approved') AND r.deleted_at IS NULL
+                ORDER BY r.activated_at DESC NULLS LAST, r.created_at DESC LIMIT 1) AS plan
+             FROM platform_companies c WHERE c.id=$1 AND c.deleted_at IS NULL`, [planMatch[1]]);
+          return plan ? send(200, plan) : send(404, { error: 'Company not found' });
         }
         const tenantMatch = url.pathname.match(/^\/v1\/admin\/tenants\/([a-z0-9][a-z0-9-]{0,62})\/connection$/);
         if (tenantMatch && req.method === 'GET') {
           const { rows } = await registry.control.query(
-            "SELECT id,name,status,sector,database_name,mongo_database,encrypted_connection FROM platform_companies WHERE id=$1 AND deleted_at IS NULL",
+            "SELECT id,name,status,sector,database_name,mongo_database,encrypted_connection,trial_expires_at,(trial_expires_at<=now()) AS trial_expired FROM platform_companies WHERE id=$1 AND deleted_at IS NULL",
             [tenantMatch[1]]);
           const company = rows[0];
           if (!company) return send(404, { error: 'Company not found' });
@@ -93,6 +119,10 @@ export function createHandler(registry, mongo) {
       if (url.pathname === '/v1/access-requests' && req.method === 'POST') {
         if (id !== registry.env.PLATFORM_ADMIN_COMPANY_ID || company.product !== 'agent') return send(403, { error: 'Only SABERO accepts applications' });
         return send(202, await submitRequest(registry, id, body));
+      }
+      if (url.pathname === '/v1/reviews' && ['GET', 'POST'].includes(req.method)) {
+        if (id !== registry.env.PLATFORM_ADMIN_COMPANY_ID || company.product !== 'agent') return send(403, { error: 'Only SABERO shows reviews' });
+        return req.method === 'GET' ? send(200, await listReviews(registry)) : send(201, await submitReview(registry, body));
       }
       if (url.pathname === '/v1/company' && req.method === 'GET') {
         const { rows } = await registry.control.query("SELECT product FROM platform_products WHERE company_id=$1 AND status='active'", [id]);
