@@ -38,10 +38,26 @@ describe('VisionService', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('treats a company without an allowance as limited', async () => {
-    const { service } = build({});
+  it('gives a company without a plan the free images, counted once in total', async () => {
+    post.mockResolvedValue(reply);
+    const { service, db } = build({});
+    await expect(service.describe('acme', jpeg, 'image/jpeg')).resolves.toMatchObject({ status: 'ok', source: 'platform' });
+    const reserve = db.query.mock.calls.find(([sql]: [string]) => /insert into vision_usage\(company_id,month,platform_count\)/.test(sql));
+    expect(reserve[1]).toEqual(['acme', 'free', 5]);
+  });
+
+  it('stops after the free images when the company has no plan', async () => {
+    const { service } = build({ reserve: false });
     await expect(service.describe('acme', jpeg, 'image/jpeg')).resolves.toEqual({ status: 'limit' });
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('never limits the platform company', async () => {
+    post.mockResolvedValue(reply);
+    const { service, db } = build({ settings: { monthly_limit: 0, plan: 'none', provider: null, api_key_encrypted: null } }, { PLATFORM_ADMIN_COMPANY_ID: 'sabero' });
+    await expect(service.describe('sabero', jpeg, 'image/jpeg')).resolves.toMatchObject({ status: 'ok' });
+    const reserve = db.query.mock.calls.find(([sql]: [string]) => /insert into vision_usage\(company_id,month,platform_count\)/.test(sql));
+    expect(reserve[1][2]).toBe(1_000_000);
   });
 
   it('gives the allowance back when the provider fails', async () => {
