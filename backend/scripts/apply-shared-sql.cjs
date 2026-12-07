@@ -7,7 +7,10 @@ const { join } = require('path');
 async function main() {
   const url = process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is required');
-  const ssl = process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: process.env.NODE_ENV === 'production' };
+  // Same trust settings as the application (DatabaseService): optional CA from DATABASE_SSL_CA or DATABASE_SSL_CA_FILE.
+  const caFile = process.env.DATABASE_SSL_CA_FILE;
+  const ca = process.env.DATABASE_SSL_CA || (caFile ? readFileSync(caFile, 'utf8') : undefined);
+  const ssl = process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: process.env.NODE_ENV === 'production', ...(ca ? { ca } : {}) };
   const pool = new Pool({ connectionString: url.replace(/[?&]schema=[^&]*/, ''), ssl, max: 1,
     ...(process.env.DATABASE_SCHEMA === 'agent' ? { options: '-c search_path=agent,public' } : {}) });
   const dir = join(__dirname, '..', 'prisma', 'shared');
