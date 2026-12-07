@@ -24,6 +24,8 @@ echo "Checksum OK"
 step "2/8 Preserving secrets and backing up"
 mkdir -p "$APP_DIR"
 BACKUP_ENV="$(mktemp -d)"
+# The copy holds secrets: remove it however the script ends.
+trap 'rm -rf "$BACKUP_ENV"' EXIT
 for f in backend/.env.production backend/.env frontend/.env.production frontend/.env.local \
          platform/.env platform/.env.runtime platform/.env.provisioner; do
   if [ -f "$APP_DIR/$f" ]; then mkdir -p "$BACKUP_ENV/$(dirname "$f")"; cp -a "$APP_DIR/$f" "$BACKUP_ENV/$f"; fi
@@ -48,6 +50,22 @@ printf '\nWHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID=1813565349855807\n' >> "$ENV_TMP"
 chmod --reference="$APP_DIR/backend/.env.production" "$ENV_TMP"
 chown --reference="$APP_DIR/backend/.env.production" "$ENV_TMP"
 mv "$ENV_TMP" "$APP_DIR/backend/.env.production"
+# Catalog photos (Cloudflare R2): make sure the keys exist so the values can be filled in once, here on the server.
+for key in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME R2_ENDPOINT R2_REGION; do
+  grep -q "^${key}=" "$APP_DIR/backend/.env.production" || echo "${key}=" >> "$APP_DIR/backend/.env.production"
+done
+# R2 values typed in the local backend/.env.production arrive as /tmp/r2.env.tmp: merge only those keys, then remove the copy.
+if [ -s /tmp/r2.env.tmp ]; then
+  for key in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME R2_ENDPOINT R2_REGION; do
+    value="$(grep -E "^${key}=" /tmp/r2.env.tmp | head -1 | cut -d= -f2- | tr -d '\015' || true)"
+    [ -n "$value" ] || continue
+    R2_TMP="$(mktemp "$APP_DIR/backend/.env.production.r2.XXXXXX")"
+    KEY="$key" VAL="$value" awk 'BEGIN{k=ENVIRON["KEY"];v=ENVIRON["VAL"]} index($0,k"=")==1{print k"="v;next} {print}' "$APP_DIR/backend/.env.production" > "$R2_TMP"
+    chmod --reference="$APP_DIR/backend/.env.production" "$R2_TMP"; chown --reference="$APP_DIR/backend/.env.production" "$R2_TMP"
+    mv "$R2_TMP" "$APP_DIR/backend/.env.production"
+  done
+fi
+rm -f /tmp/r2.env.tmp
 # Frontend runtime env (proxy target is baked at build via compose args; this file satisfies env_file).
 [ -f "$APP_DIR/frontend/.env.production" ] || printf 'NEXT_PUBLIC_API_PROXY_TARGET=http://backend:3001\n' > "$APP_DIR/frontend/.env.production"
 
@@ -109,6 +127,13 @@ done
 grep -q '^IZIPAY_RETURN_URL=' .env.runtime ||
   printf 'IZIPAY_RETURN_URL=https://agent.%s/?pago=izipay\n' "$DOMAIN_SUFFIX" >> .env.runtime
 
+# Permanent company deletion (admin only) must DROP the company database, which the least-privilege runtime role cannot do.
+# The same Postgres credentials the provisioner already uses are made available to it, and only the purge route uses them.
+if ! grep -q '^PURGE_ADMIN_URL=' .env.runtime; then
+  PURGE_URL="$(grep -E '^PROVISION_DATABASE_URL=' .env.provisioner | cut -d= -f2-)"
+  [ -n "$PURGE_URL" ] && echo "PURGE_ADMIN_URL=$PURGE_URL" >> .env.runtime
+fi
+
 # Load the payment credentials from the private deploy file when provided.
 PAYMENT_SOURCE="${IZIPAY_DEPLOY_ENV:-../backend/.env.production}"
 [ -r "$PAYMENT_SOURCE" ] || die "Izipay environment file unavailable"
@@ -165,6 +190,14 @@ GRANT SELECT,INSERT,UPDATE ON platform_access_requests,platform_access_notificat
 GRANT UPDATE(status,deleted_at) ON platform_companies TO sabero_platform_runtime;
 -- Public reviews expire after 7 days, so the API also deletes them.
 GRANT SELECT,INSERT,DELETE ON platform_reviews TO sabero_platform_runtime;
+-- Plans edited by the administrator: the runtime role reads and edits them (and seeds the defaults on first use).
+CREATE TABLE IF NOT EXISTS platform_plans (
+ id text PRIMARY KEY, name text NOT NULL, price numeric(10,2) NOT NULL DEFAULT 0, tagline text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '', images int NOT NULL DEFAULT 0, contacts int NOT NULL DEFAULT 0, catalog_photos int NOT NULL DEFAULT 0,
+ support_title text NOT NULL DEFAULT '', support_detail text NOT NULL DEFAULT '', highlight boolean NOT NULL DEFAULT false,
+ active boolean NOT NULL DEFAULT true, sort int NOT NULL DEFAULT 0, updated_by text, updated_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT,INSERT,UPDATE ON platform_plans TO sabero_platform_runtime;
 -- One time: paid companies activated before plans had an end date get 30 calendar days from this deploy.
 CREATE TABLE IF NOT EXISTS platform_migrations(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
 WITH done AS (INSERT INTO platform_migrations(name) VALUES('paid-plan-dates-2026-12') ON CONFLICT DO NOTHING RETURNING 1)
@@ -172,6 +205,26 @@ UPDATE platform_companies c SET trial_expires_at=now()+interval '30 days'
 WHERE EXISTS (SELECT 1 FROM done) AND c.trial_expires_at IS NULL AND c.deleted_at IS NULL AND c.status='active' AND c.id<>'sabero'
   AND EXISTS (SELECT 1 FROM platform_access_requests r WHERE r.company_id=c.id AND r.status='active' AND r.deleted_at IS NULL
     AND r.plan IN ('basic','standard','pro','business','unlimited'));
+-- Correct excess days on first paid periods that inherited up to seven trial days.
+WITH first_paid_period AS (
+  SELECT DISTINCT ON (r.company_id)
+    r.company_id, r.reviewed_at + interval '720 hours' AS expires_at,
+    r.izipay_attempt
+  FROM platform_access_requests r
+  WHERE r.status='active' AND r.deleted_at IS NULL AND r.reviewed_by='izipay'
+    AND r.payment_reference IS NOT NULL AND r.reviewed_at IS NOT NULL
+    AND r.plan IN ('basic','standard','pro','business','unlimited')
+  ORDER BY r.company_id, r.reviewed_at DESC, r.id
+)
+UPDATE platform_companies c SET trial_expires_at=p.expires_at
+FROM first_paid_period p
+WHERE p.company_id=c.id AND c.deleted_at IS NULL AND c.status='active' AND c.id<>'sabero'
+  AND c.trial_expires_at>p.expires_at AND c.trial_expires_at<=p.expires_at+interval '168 hours'
+  AND p.izipay_attempt @> '{"renewal":true,"paid":true}'::jsonb
+  AND NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(coalesce(p.izipay_attempt->'history','[]'::jsonb)) AS previous(attempt)
+    WHERE previous.attempt @> '{"paid":true}'::jsonb
+  );
 SQL
 
 docker compose up -d --build
@@ -216,6 +269,8 @@ fi
 # Build first, apply additive migrations, then start the new application code.
 docker compose -f docker-compose.production.yml build backend worker frontend
 docker compose -f docker-compose.production.yml run --rm --no-deps backend npm run db:migrate:prod
+# Platform ledger tables (WhatsApp numbers) exist only in the shared default database, never in tenant databases.
+docker compose -f docker-compose.production.yml run --rm --no-deps backend npm run db:migrate:shared
 docker compose -f platform/compose.yml run --rm --no-deps provisioner node src/migrate-agent-tenants.mjs sabero
 docker compose -f docker-compose.production.yml up -d
 
@@ -244,6 +299,18 @@ docker compose -f docker-compose.production.yml exec -T backend node -e 'fetch("
 if [ "${VERIFY_KNOWLEDGE_DELETION:-0}" = "1" ]; then
   docker compose -f docker-compose.production.yml exec -T backend node scripts/verify-knowledge-deletion.cjs
 fi
+
+step "Housekeeping"
+# Only after a healthy deploy: keep the 3 newest copies for rollback, drop the image layers of replaced builds
+# (dangling only; images in use are never touched) and build cache older than a week, and the uploaded package.
+ls -dt /opt/sabero.prev-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+docker image prune -f >/dev/null && echo "Old image layers removed"
+# Build cache: keep at most ~3 GB (enough for fast rebuilds); it grew to 20 GB when only age was used.
+{ docker builder prune -f --reserved-space 3gb >/dev/null 2>&1 || docker builder prune -f --keep-storage 3gb >/dev/null 2>&1 \
+  || docker builder prune -f --filter until=24h >/dev/null; } && echo "Build cache trimmed"
+# Env backups left in /tmp by older deploys (they hold secrets).
+find /tmp -maxdepth 1 -type d -name 'tmp.*' -mmin +60 -exec test -f '{}/backend/.env.production' ';' -exec rm -rf '{}' + 2>/dev/null || true
+rm -f "$PKG" "$SHA"
 
 echo
 echo "=== Deploy finished ==="

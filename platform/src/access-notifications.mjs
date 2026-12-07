@@ -18,7 +18,7 @@ export function notificationMessage(payload, env) {
       : ['Tu acceso a SABERO AI está habilitado', 'Ingresa en https://agente.saberoconsulting.com/#acceso con el correo y la contraseña que elegiste al registrarte.'],
     expiring: payload.trial
       ? ['Tu prueba gratis termina pronto', `Te quedan ${payload.days_left} ${payload.days_left === 1 ? 'día' : 'días'} de prueba (hasta el ${payload.expires_label}). Para no perder el acceso a tu agente, entra a https://agente.saberoconsulting.com/#acceso, abre «Mi plan» y elige un plan.`]
-      : ['Tu plan vence pronto', `Tu plan vence en ${payload.days_left} ${payload.days_left === 1 ? 'día' : 'días'} (el ${payload.expires_label}). Para seguir sin interrupciones, entra a https://agente.saberoconsulting.com/#acceso, abre «Mi plan» y pulsa «Renovar». Los días que te queden se suman a tu nueva renovación.`],
+      : ['Tu plan vence pronto', `Tu plan vence en ${payload.days_left} ${payload.days_left === 1 ? 'día' : 'días'} (el ${payload.expires_label}). Para seguir sin interrupciones, entra a https://agente.saberoconsulting.com/#acceso, abre «Mi plan» y pulsa «Renovar». Tu próximo período de 30 días empieza cuando se confirma el pago.`],
   }[payload.decision];
   if (!content) throw new Error('Invalid notification decision');
   const [title, description] = content;

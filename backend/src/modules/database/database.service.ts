@@ -9,7 +9,7 @@ import { currentTenantId } from '../tenancy/tenant-context';
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly pool: Pool;
-  private readonly context = new AsyncLocalStorage<PoolClient>();
+  private readonly context = new AsyncLocalStorage<{ pool: Pool; client: PoolClient; shared: boolean }>();
 
   constructor(private readonly config: ConfigService, private readonly tenants: TenantService) {
     const connectionString = this.config.get<string>('DATABASE_URL');
@@ -33,29 +33,37 @@ export class DatabaseService implements OnModuleDestroy {
     text: string,
     params: unknown[] = [],
   ): Promise<QueryResult<T>> {
-    const client = this.context.getStore();
-    if (client) return client.query<T>(text, params);
-    const tenantId = currentTenantId();
-    if (this.tenants.isRouted(tenantId)) {
-      const tenantPool = this.tenants.poolFor(tenantId);
-      if (!tenantPool) throw new ServiceUnavailableException(`Tenant ${tenantId} is not initialized`);
-      return tenantPool.query<T>(text, params);
-    }
+    const locked = this.context.getStore();
+    if (locked && !locked.shared) return locked.client.query<T>(text, params);
+    const pool = this.poolFor(currentTenantId());
+    return (locked?.pool === pool ? locked.client : pool).query<T>(text, params);
+  }
+
+  /** Query against the shared (default) database, regardless of the current tenant. For platform-level ledgers only. */
+  async sharedQuery<T extends QueryResultRow = QueryResultRow>(text: string, params: unknown[] = []): Promise<QueryResult<T>> {
     return this.pool.query<T>(text, params);
   }
 
+  private poolFor(companyId?: string) {
+    if (!this.tenants.isRouted(companyId)) return this.pool;
+    const pool = this.tenants.poolFor(companyId);
+    if (!pool) throw new ServiceUnavailableException(`Tenant ${companyId} is not initialized`);
+    return pool;
+  }
+
   async conversationLock<T>(companyId: string, conversationId: string, work: () => Promise<T>): Promise<T> {
-    let pool = this.pool;
-    if (this.tenants.isRouted(companyId)) {
-      const tenantPool = this.tenants.poolFor(companyId);
-      if (!tenantPool) throw new ServiceUnavailableException(`Tenant ${companyId} is not initialized`);
-      pool = tenantPool;
-    }
+    return this.advisoryLock(this.poolFor(companyId), `${companyId}:${conversationId}`, work);
+  }
+
+  async sharedLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+    return this.advisoryLock(this.pool, key, work, true);
+  }
+
+  private async advisoryLock<T>(pool: Pool, key: string, work: () => Promise<T>, shared = false): Promise<T> {
     const client = await pool.connect();
-    const key = `${companyId}:${conversationId}`;
     try {
       await client.query('select pg_advisory_lock(hashtextextended($1,0))', [key]);
-      return await this.context.run(client, work);
+      return await this.context.run({ pool, client, shared }, work);
     } finally {
       try { await client.query('select pg_advisory_unlock(hashtextextended($1,0))', [key]); }
       finally { client.release(); }

@@ -24,3 +24,25 @@ describe('catalog', () => {
     expect(catalogPrompt([])).toContain('no hay coincidencias');
   });
 });
+
+describe('catalog by business type', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const types = require('./catalog-types') as typeof import('./catalog-types');
+
+  it('keeps only the details the business type asks for', () => {
+    const moda = cleanProduct({ name: 'Vestido', price: 10, attributes: { sizes: ' S, M ', colors: 'rojo', ingredients: 'no aplica', category: 5 } }, 'moda');
+    expect(moda.attributes).toEqual({ sizes: 'S, M', colors: 'rojo' });
+    expect(cleanProduct({ name: 'Ceviche', price: 10, attributes: { ingredients: 'pescado', sizes: 'M' } }, 'comida').attributes).toEqual({ ingredients: 'pescado' });
+  });
+
+  it('describes the details with their labels for the agent', () => {
+    expect(types.describeAttributes('moda', { sizes: 'S, M', colors: 'rojo' })).toBe('Tallas disponibles: S, M · Colores disponibles: rojo');
+    expect(catalogPrompt([{ name: 'Vestido', sku: null, price: 45, currency: 'PEN', stock: 3, variants: null, description: null, details: 'Tallas disponibles: S, M' }])).toContain('Tallas disponibles: S, M');
+  });
+
+  it('falls back to the general type and a USD country', () => {
+    expect(types.typeById('nada').id).toBe('general');
+    expect(types.countryByCode('PE').currency).toBe('PEN');
+    expect(types.countryByCode('xx').currency).toBe('USD');
+  });
+});

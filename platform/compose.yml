@@ -1,6 +1,14 @@
 name: sabero-platform
+# Container logs rotate (3 x 10 MB each) so they can never fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *logging
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -13,6 +21,7 @@ services:
     networks: [sabero]
     restart: unless-stopped
   mongo:
+    logging: *logging
     image: mongo:8.0
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-platform}
@@ -24,6 +33,7 @@ services:
     networks: [sabero]
     restart: unless-stopped
   platform:
+    logging: *logging
     build: .
     env_file: .env.runtime
     environment:
@@ -33,6 +43,7 @@ services:
     depends_on: [postgres, mongo]
     restart: unless-stopped
   provisioner:
+    logging: *logging
     build:
       context: ..
       dockerfile: platform/Dockerfile.provisioner

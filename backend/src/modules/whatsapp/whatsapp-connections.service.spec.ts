@@ -75,7 +75,7 @@ describe('WhatsappConnectionsService', () => {
     expect(service.getEmbeddedSignupConfig('Bearer session-token')).toEqual({
       app_id: '1086951707051587',
       config_id: 'config-1',
-      graph_api_version: 'v25.0',
+      sdk_version: 'v25.0',
       enabled: true,
       server_configured: false,
       missing: [],
@@ -149,7 +149,7 @@ describe('WhatsappConnectionsService', () => {
   it('rejects a token issued for another Meta app', async () => {
     const { service } = createService();
     jest.spyOn(axios, 'get').mockResolvedValue({ data: { data: { is_valid: true, app_id: 'other-app', scopes: [] } } });
-    await expect((service as any).inspectToken('token')).rejects.toThrow('another application');
+    await expect((service as any).inspectToken('token')).rejects.toThrow('otra aplicación');
   });
 
   it('checks phone membership using the WABA and follows pagination', async () => {
@@ -165,7 +165,7 @@ describe('WhatsappConnectionsService', () => {
   it('rejects a phone that does not belong to the selected WABA', async () => {
     const { service } = createService();
     jest.spyOn(axios, 'get').mockResolvedValue({ data: { data: [{ id: 'other-phone' }] } });
-    await expect((service as any).assertPhoneBelongsToWaba('waba-1', 'phone-1', 'token')).rejects.toThrow('does not belong');
+    await expect((service as any).assertPhoneBelongsToWaba('waba-1', 'phone-1', 'token')).rejects.toThrow('no pertenece');
   });
 
   it('finds an inbound connection in the tenant database and restores the caller context', async () => {
@@ -176,7 +176,7 @@ describe('WhatsappConnectionsService', () => {
       await expect(service.findActiveByPhoneNumberId('phone')).resolves.toMatchObject({ company_id: 'client' });
       expect(tenantContext.getStore()?.companyId).toBe('caller');
     });
-    expect(tenants.ensure.mock.calls).toEqual([['sabero'], ['client']]);
+    expect(tenants.ensure.mock.calls).toEqual([['sabero', true], ['client', true]]);
   });
 
   it('refuses ambiguous inbound routing when two companies have the same phone', async () => {
@@ -191,13 +191,13 @@ describe('WhatsappConnectionsService', () => {
     jest.spyOn(axios, 'get')
       .mockResolvedValueOnce({ data: { access_token: 'tenant-access', expires_in: 3600 } })
       .mockResolvedValueOnce({ data: { data: { is_valid: true, app_id: '1086951707051587', scopes: ['whatsapp_business_management', 'whatsapp_business_messaging'] } } })
-      .mockResolvedValueOnce({ data: { id: 'phone-1', display_phone_number: '+51999999999', status: 'CONNECTED', is_on_biz_app: false } })
-      .mockResolvedValueOnce({ data: { id: 'waba-1' } })
-      .mockResolvedValueOnce({ data: { data: [{ id: 'phone-1' }] } });
+      .mockResolvedValueOnce({ data: { id: '201', display_phone_number: '+51999999999', status: 'CONNECTED', is_on_biz_app: false } })
+      .mockResolvedValueOnce({ data: { id: '101' } })
+      .mockResolvedValueOnce({ data: { data: [{ id: '201' }] } });
     const post = jest.spyOn(axios, 'post').mockResolvedValue({ data: { success: true } });
     jest.spyOn(service, 'findActiveByPhoneNumberId').mockResolvedValue(null);
-    await service.completeEmbeddedSignup({ authorization: 'Bearer session', code: 'one-time-code', wabaId: 'waba-1', phoneNumberId: 'phone-1' });
-    expect(post).toHaveBeenCalledWith('https://graph.facebook.com/v25.0/waba-1/subscribed_apps', null, expect.any(Object));
+    await service.completeEmbeddedSignup({ authorization: 'Bearer session', code: 'one-time-code', wabaId: '101', phoneNumberId: '201' });
+    expect(post).toHaveBeenCalledWith('https://graph.facebook.com/v25.0/101/subscribed_apps', null, expect.any(Object));
     expect(db.query.mock.calls[0][1][0]).toBe('company-1');
     expect(db.query.mock.calls[0][1][10]).toBe('connected');
     expect(crypto.encryptJson).toHaveBeenCalledWith(expect.objectContaining({ access_token: 'tenant-access' }));
@@ -210,13 +210,16 @@ describe('WhatsappConnectionsService', () => {
     jest.spyOn(service as any, 'resolveWhatsAppAssets').mockResolvedValue({ wabaId: 'waba-1', phoneNumberId: 'phone-1' });
     jest.spyOn(service, 'findActiveByPhoneNumberId').mockResolvedValue({ company_id: 'another-company' } as any);
     const post = jest.spyOn(axios, 'post');
-    await expect(service.completeEmbeddedSignup({ authorization: 'Bearer session', code: 'code' })).rejects.toThrow('another company');
+    await expect(service.completeEmbeddedSignup({ authorization: 'Bearer session', code: 'code' })).rejects.toThrow('otra empresa');
     expect(post).not.toHaveBeenCalled();
     expect(db.query).not.toHaveBeenCalled();
   });
 
   function registrationService() {
-    const setup = createService();
+    const setup = createService({ query: jest.fn().mockResolvedValue({
+      rows: [{ id: 'connection-1', company_id: 'company-1', waba_id: 'waba-1', phone_number_id: 'phone-1', status: 'pending' }],
+      rowCount: 1,
+    }) });
     jest.spyOn(setup.service as any, 'inspectToken').mockResolvedValue(['whatsapp_business_management', 'whatsapp_business_messaging']);
     jest.spyOn(setup.service as any, 'assertPhoneBelongsToWaba').mockResolvedValue(undefined);
     jest.spyOn(setup.service, 'findActiveByPhoneNumberId').mockResolvedValue(null);
@@ -273,6 +276,32 @@ describe('WhatsappConnectionsService', () => {
     expect(db.query.mock.calls.some(call => String(call[0]).includes('update whatsapp_connections'))).toBe(false);
   });
 
+  it.each(['wame', 'reconnect', 'coexistence'] as const)('never re-registers an existing number in %s', async mode => {
+    const { service, db, user } = registrationService();
+    db.query.mockResolvedValue({ rows: [{ waba_id: '101', phone_number_id: '201', metadata: { signup_mode: mode } }] });
+    jest.spyOn(service as any, 'fetchPhoneNumber').mockResolvedValue({ id: '201', status: 'PENDING', is_on_biz_app: false });
+    const post = jest.spyOn(axios, 'post');
+    await expect(service.registerPhone(user, 'connection-1', '012345')).rejects.toThrow('Meta todavía no confirma');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('uses the v5 Messaging account for a shared WAME number', async () => {
+    const { service, db } = createService();
+    jest.spyOn(axios, 'get')
+      .mockResolvedValueOnce({ data: { access_token: 'tenant-access' } })
+      .mockResolvedValueOnce({ data: { data: { is_valid: true, app_id: '1086951707051587', scopes: ['whatsapp_business_management', 'whatsapp_business_messaging'] } } })
+      .mockResolvedValueOnce({ data: { id: '201', status: 'CONNECTED' } })
+      .mockResolvedValueOnce({ data: { id: '101' } })
+      .mockResolvedValueOnce({ data: { data: [{ id: '201' }] } });
+    const post = jest.spyOn(axios, 'post').mockResolvedValue({ data: { success: true } });
+    jest.spyOn(service, 'findActiveByPhoneNumberId').mockResolvedValue(null);
+    await service.completeEmbeddedSignup({ authorization: 'Bearer session', code: 'code', mode: 'wame',
+      messagingAccountId: '101', phoneNumberId: '201' });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][0]).toContain('/101/subscribed_apps');
+    expect(JSON.parse(db.query.mock.calls[0][1][11])).toEqual({ signup_mode: 'wame', messaging_account_id: '101' });
+  });
+
   it('keeps registration pending when Meta rejects the PIN and does not echo provider secrets', async () => {
     const { service, db, user } = registrationService();
     jest.spyOn(service as any, 'fetchPhoneNumber').mockResolvedValue({ status: 'PENDING', is_on_biz_app: false });
@@ -304,6 +333,6 @@ describe('WhatsappConnectionsService', () => {
   it('does not report a completed connection when Meta rejects the webhook subscription', async () => {
     const { service } = createService();
     jest.spyOn(axios, 'post').mockResolvedValue({ data: { success: false } });
-    await expect((service as any).subscribeApp('waba-1', 'token')).rejects.toThrow('did not confirm');
+    await expect((service as any).subscribeApp('waba-1', 'token')).rejects.toThrow('no confirmó');
   });
 });

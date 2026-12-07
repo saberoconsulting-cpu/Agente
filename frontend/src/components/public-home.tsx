@@ -347,7 +347,7 @@ function Faq() {
 export function HomeView({ go }: { go: PublicGo }) {
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(softwareGraph()) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(softwareGraph([])) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(faqGraph()) }} />
       <Hero go={go} />
       <ClientsSection />

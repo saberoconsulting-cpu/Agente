@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
 import { Registry } from './registry.mjs';
 import { upsertContact } from './contacts.mjs';
-import { initializeMessages, listMessages, saveMessage, presentMessage, saveReceipt } from './messages.mjs';
+import { initializeMessages, listMessages, saveMessage, presentMessage, saveReceipt, purgeMessages, saveMessages, amendMessage } from './messages.mjs';
 import { decrypt, pageLimit } from './domain.mjs';
 import { adminAuthorized, companyOverview, invalidateCompanyOverview } from './overview.mjs';
 import { listRequests, reviewRequest, submitRequest, trialCheckout } from './access-requests.mjs';
@@ -11,6 +11,8 @@ import { dispatchNotifications,retryNotification } from './access-notifications.
 import {changeCompanyAccess} from './company-access.mjs';
 import {receivePayment,receiveRestPayment} from './izipay.mjs';
 import { listReviews, submitReview } from './reviews.mjs';
+import { listPlans, savePlan } from './plans.mjs';
+import { purgeCompany, purgeConnections } from './purge.mjs';
 
 export function createHandler(registry, mongo) {
   return async (req, res) => {
@@ -59,6 +61,14 @@ export function createHandler(registry, mongo) {
         }
         return send(404, { error: 'Not found' });
       }
+      if (url.pathname.startsWith('/v1/admin/plans')) {
+        const credential = req.headers.authorization?.replace(/^Bearer /, '');
+        if (!adminAuthorized(registry.env.PLATFORM_ADMIN_TOKEN, credential)) return send(403, { error: 'Platform administrator required' });
+        if (url.pathname === '/v1/admin/plans' && req.method === 'GET') return send(200, { plans: await listPlans(registry.control) });
+        const planMatch = url.pathname.match(/^\/v1\/admin\/plans\/([a-z]{3,20})$/);
+        if (planMatch && req.method === 'POST') return send(200, await savePlan(registry.control, planMatch[1], body, body.actor));
+        return send(404, { error: 'Not found' });
+      }
       if (url.pathname.startsWith('/v1/admin/tenants')) {
         const credential = req.headers.authorization?.replace(/^Bearer /, '');
         if (!adminAuthorized(registry.env.PLATFORM_ADMIN_TOKEN, credential)) return send(403, { error: 'Platform administrator required' });
@@ -101,6 +111,12 @@ export function createHandler(registry, mongo) {
         if(url.pathname === '/v1/admin/companies' && req.method === 'GET') return send(200, await companyOverview(registry));
         const accessMatch=url.pathname.match(/^\/v1\/admin\/companies\/([a-z0-9][a-z0-9-]{0,62})\/access$/);
         if(accessMatch&&req.method==='POST'){const result=await changeCompanyAccess(registry,accessMatch[1],body);invalidateCompanyOverview(registry);return send(200,result);}
+        const purgeMatch=url.pathname.match(/^\/v1\/admin\/companies\/([a-z0-9][a-z0-9-]{0,62})\/purge$/);
+        if(purgeMatch&&req.method==='POST'){
+          const connections=purgeConnections(registry.env);
+          try{const result=await purgeCompany(registry,mongo,purgeMatch[1],body,connections);invalidateCompanyOverview(registry);return send(200,result);}
+          finally{await Promise.allSettled([connections.admin.end(),connections.control.end()]);}
+        }
         const match=url.pathname.match(/^\/v1\/admin\/companies\/([a-z0-9][a-z0-9-]{0,62})$/);
         if(match && req.method === 'DELETE') {
           if(!registry.env.PLATFORM_ADMIN_COMPANY_ID || match[1]===registry.env.PLATFORM_ADMIN_COMPANY_ID) return send(403,{error:'Administrator company is protected'});
@@ -155,6 +171,15 @@ export function createHandler(registry, mongo) {
         if (company.product !== 'agent') return send(403, { error: 'Only agent can record channel messages' });
         return send(200, await saveMessage(db, body));
       }
+      if (url.pathname === '/v1/messages/bulk' && req.method === 'POST') {
+        if (company.product !== 'agent') return send(403, { error: 'Only agent can record channel messages' });
+        return send(200, await saveMessages(db, body));
+      }
+      if (url.pathname === '/v1/messages/amend' && req.method === 'POST') {
+        if (company.product !== 'agent') return send(403, { error: 'Only agent can amend channel messages' });
+        return send(200, await amendMessage(db, body));
+      }
+      if (url.pathname === '/v1/messages/purge' && req.method === 'POST') return send(200, await purgeMessages(db, body.conversationIds));
       if (url.pathname === '/v1/messages' && req.method === 'GET') return send(200, await listMessages(db, Object.fromEntries(url.searchParams)));
       if (url.pathname === '/v1/messages/activity' && req.method === 'GET') {
         const items = await db.collection('messages').aggregate([

@@ -127,7 +127,17 @@ async function applyPayment(registry, {id, matches, paid, reference, retryable})
   try {
     await control.query('BEGIN');
     const {rows: [row]} = await control.query('SELECT * FROM platform_access_requests WHERE id=$1::uuid FOR UPDATE', [id]);
-    const attempt = row?.izipay_attempt;
+    let attempt = row?.izipay_attempt;
+    if (attempt && !matches(attempt)) {
+      // The confirmation can be for an earlier order of the same account (checkout was opened again meanwhile): make it the current one.
+      const older = (attempt.history || []).find(matches);
+      if (older) {
+        const {history = [], formToken, ...current} = attempt;
+        attempt = {...older, history: [...history.filter(order => order !== older), current].slice(-5)};
+        await control.query('UPDATE platform_access_requests SET izipay_attempt=$2,updated_at=now() WHERE id=$1', [row.id, attempt]);
+        row.izipay_attempt = attempt;
+      }
+    }
     if (!attempt || !matches(attempt)) throw paymentError('Payment does not match the order', 409);
 
     // An active account is charged only for an order opened as a renewal and not yet paid, so notification replays do nothing.

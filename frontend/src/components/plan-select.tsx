@@ -2,17 +2,18 @@
 
 import { useId } from 'react';
 import { Check, ImageIcon, LifeBuoy, Users } from 'lucide-react';
-import { publicPlans } from '@/content/plans';
+import { usePlans } from '@/lib/use-plans';
 
 /** Every plan, visible at once as selectable cards: the free trial (7 days, Básico features) and all paid plans, always enabled. */
 export function PlanSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const name = useId();
+  const plans = usePlans();
   return (
     <fieldset className="text-sm font-semibold text-slate-600">
       <legend>Elige cómo quieres empezar</legend>
       <p className="mt-1 text-xs font-normal leading-5 text-slate-500">La prueba gratis dura solo 7 días y trae las funciones del plan Básico. Si prefieres, puedes contratar un plan de pago desde hoy.</p>
       <div className="mt-3 grid gap-2.5">
-        {publicPlans.map(plan => {
+        {plans.map(plan => {
           const selected = plan.id === value;
           const trial = plan.id === 'trial';
           return (

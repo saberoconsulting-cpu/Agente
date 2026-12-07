@@ -6,7 +6,7 @@ import { CurrentUser, TenantId } from '../../security/current-user.decorator';
 import { Roles } from '../../security/roles.decorator';
 import { AuthTokenPayload } from '../../auth/token';
 import { GoogleCalendarService } from './google-calendar.service';
-import { GoogleOAuthTokenService } from './google-oauth-token.service';
+import { connectionKinds, GoogleConnectionKind, GoogleOAuthTokenService } from './google-oauth-token.service';
 
 @Controller('integrations/google')
 export class GoogleIntegrationController {
@@ -19,21 +19,33 @@ export class GoogleIntegrationController {
 
   @Get('auth-url')
   @Roles('owner')
-  async authUrl(@CurrentUser() user: AuthTokenPayload) {
-    return { url: await this.calendar.getAuthUrl(user) };
+  async authUrl(@CurrentUser() user: AuthTokenPayload, @Query('kind') kind?: string) {
+    return { url: await this.calendar.getAuthUrl(user, this.kind(kind)) };
   }
 
   @Roles('owner')
   @Get('start')
-  async start(@Res() response: Response, @CurrentUser() user: AuthTokenPayload) {
-    response.redirect(await this.calendar.getAuthUrl(user));
+  async start(@Res() response: Response, @CurrentUser() user: AuthTokenPayload, @Query('kind') kind?: string) {
+    response.redirect(await this.calendar.getAuthUrl(user, this.kind(kind)));
+  }
+
+  private kind(value?: string): GoogleConnectionKind {
+    return connectionKinds.includes(value as GoogleConnectionKind) ? (value as GoogleConnectionKind) : 'all';
   }
 
   @Get('status')
   async status(@TenantId() companyId: string) {
     const rows = await this.tokens.inspectConnection(companyId);
     const connection = rows.find(row => !row.revoked_at);
-    return { connected: Boolean(connection), scopes: connection?.scopes || [], company_id: companyId, connected_at: connection?.connected_at || null };
+    const scopes = connection?.scopes || [];
+    return {
+      connected: Boolean(connection),
+      drive: scopes.includes('https://www.googleapis.com/auth/drive.file'),
+      calendar: scopes.includes('https://www.googleapis.com/auth/calendar.events') && scopes.includes('https://www.googleapis.com/auth/calendar.freebusy'),
+      scopes,
+      company_id: companyId,
+      connected_at: connection?.connected_at || null,
+    };
   }
 
   @Get('check')
@@ -79,6 +91,9 @@ export class GoogleIntegrationController {
     } catch (tokenError) {
       const failure = tokenError as { message?: string; response?: { data?: { error?: string; error_description?: string } } };
       this.logger.warn(`Google OAuth token exchange failed: ${failure?.response?.data?.error || ''} ${failure?.response?.data?.error_description || failure?.message || ''}`.slice(0, 300));
+      if (tokenError instanceof Error && tokenError.message === 'missing_drive_permissions') {
+        return response.redirect(this.dashboardRedirectUrl('error', 'no concediste el permiso de Drive. Vuelve a conectar y deja marcada la casilla de Drive'));
+      }
       if (tokenError instanceof Error && tokenError.message === 'missing_calendar_permissions') {
         return response.redirect(this.dashboardRedirectUrl('error', 'no concediste los permisos de Calendar. Vuelve a conectar y deja marcadas todas las casillas'));
       }

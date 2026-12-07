@@ -177,12 +177,12 @@ export function Knowledge({ companyId, files, reload, pushLog }: { companyId: st
           <p className="text-xs font-black uppercase tracking-[0.22em] text-sabero-crimson">BASE DE CONOCIMIENTO</p>
           <h2 className="mt-2 text-3xl font-black text-sabero-navy">Documentos autorizados</h2>
         </div>
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={selectFiles} disabled={!dataConsent || !pickerReady || pickerBusy}>
-            <Cloud className="mr-2 h-4 w-4" />{pickerBusy ? 'Abriendo Drive...' : 'Seleccionar documentos'}
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-3">
+          <Button className="!min-h-12 !px-2 text-center text-xs leading-tight sm:!px-4 sm:text-sm" onClick={selectFiles} disabled={!dataConsent || !pickerReady || pickerBusy}>
+            <Cloud className="mr-1.5 h-4 w-4 shrink-0 sm:mr-2" />{pickerBusy ? 'Abriendo Drive...' : 'Seleccionar documentos'}
           </Button>
-          <Button variant="ghost" onClick={syncAll} disabled={!dataConsent || syncing}>
-            <RefreshCw className="mr-2 h-4 w-4" />{syncing ? 'Sincronizando...' : 'Sincronizar Drive'}
+          <Button variant="ghost" className="!min-h-12 !px-2 text-center text-xs leading-tight sm:!px-4 sm:text-sm" onClick={syncAll} disabled={!dataConsent || syncing}>
+            <RefreshCw className="mr-1.5 h-4 w-4 shrink-0 sm:mr-2" />{syncing ? 'Sincronizando...' : 'Sincronizar Drive'}
           </Button>
         </div>
       </div>

@@ -1,16 +1,20 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException, HttpException } from '@nestjs/common';
+import { WhatsappAssetRegistry } from '../whatsapp/whatsapp-asset-registry.service';
+import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException, HttpException, Optional } from '@nestjs/common';
 import {accessRequestPhone} from './access-request-phone';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { DatabaseService } from '../database/database.service';
 import { AuthTokenPayload } from '../auth/token';
+import { applyPlanCatalog } from '../ai-providers/vision.service';
+import { PhotoStorageService } from '../catalog/photo-storage.service';
+import { TenantService } from '../tenancy/tenant.service';
 
 @Injectable()
 export class PlatformService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PlatformService.name);
   private timer?: ReturnType<typeof setInterval>;
   private syncing = false;
-  constructor(private readonly config: ConfigService, private readonly db: DatabaseService) {}
+  constructor(private readonly config: ConfigService, private readonly db: DatabaseService, @Optional() private readonly photos?: PhotoStorageService, @Optional() private readonly tenants?: TenantService, @Optional() private readonly waRegistry?: WhatsappAssetRegistry) {}
   get managed() { return this.config.get<string>('PLATFORM_MANAGED') === 'true'; }
   get mongo() { return this.config.get<string>('MESSAGING_STORE') === 'mongo'; }
 
@@ -38,13 +42,59 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
   /** Plan in force and its end date, so the dashboard can show the countdown. No end date means no expiry. */
   async plan(user: AuthTokenPayload) {
     const none = {plan: null, expires_at: null};
-    if (!this.managed || user.company_id === this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID')) return none;
+    // Not tied to PLATFORM_MANAGED: tenant routing already needs these two settings in production.
+    if (!this.config.get<string>('PLATFORM_API_URL') || !this.config.get<string>('PLATFORM_ADMIN_TOKEN')
+      || user.company_id === this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID')) return none;
     try {
       const {data} = await axios.get(`${this.config.get<string>('PLATFORM_API_URL')}/v1/admin/tenants/${encodeURIComponent(user.company_id)}/plan`, {
         headers: {Authorization: `Bearer ${this.config.get<string>('PLATFORM_ADMIN_TOKEN')}`}, timeout: 10000,
       });
       return {plan: typeof data?.plan === 'string' ? data.plan : null, expires_at: data?.expires_at ?? null};
     } catch { throw new ServiceUnavailableException('No pudimos consultar tu plan. Inténtalo de nuevo.'); }
+  }
+
+  private planRows: Record<string, unknown>[] | null = null;
+  private planRowsAt = 0;
+
+  /** Plans as the administrator last saved them; cached for a minute and applied to every limit in this app. */
+  private async loadPlans(force = false) {
+    const url = this.config.get<string>('PLATFORM_API_URL');
+    const token = this.config.get<string>('PLATFORM_ADMIN_TOKEN');
+    if (!url || !token || token.length < 32) return this.planRows;
+    if (!force && this.planRows && Date.now() - this.planRowsAt < 60000) return this.planRows;
+    try {
+      const {data} = await axios.get(`${url}/v1/admin/plans`, {headers: {Authorization: `Bearer ${token}`}, timeout: 8000});
+      if (Array.isArray(data?.plans)) { this.planRows = data.plans; this.planRowsAt = Date.now(); applyPlanCatalog(this.planRows); }
+    } catch { this.logger.warn('Plan catalogue could not be refreshed; keeping the last one'); }
+    return this.planRows;
+  }
+
+  /** Plans that can be shown and bought now. `plans: null` means the app has no catalogue and uses its built-in one. */
+  async publicPlans() {
+    const rows = await this.loadPlans();
+    return {plans: rows ? rows.filter(row => row.active === true && row.id !== 'unlimited') : null};
+  }
+
+  async adminPlans(user: AuthTokenPayload) {
+    if (!this.isAdministrator(user)) throw new ForbiddenException('Platform administrator required');
+    const rows = await this.loadPlans(true);
+    if (!rows) throw new ServiceUnavailableException('No se pudieron leer los planes desde la plataforma. Revisa que el servicio de plataforma esté actualizado y vuelve a intentarlo.');
+    return {plans: rows};
+  }
+
+  async savePlan(user: AuthTokenPayload, id: string, body: Record<string, unknown>) {
+    if (!this.isAdministrator(user)) throw new ForbiddenException('Platform administrator required');
+    if (!/^[a-z]{3,20}$/.test(id)) throw new BadRequestException('Plan no válido.');
+    const token = this.config.get<string>('PLATFORM_ADMIN_TOKEN');
+    if (!token || token.length < 32) throw new ServiceUnavailableException('La administración de planes no está configurada.');
+    try {
+      const {data} = await axios.post(`${this.config.get<string>('PLATFORM_API_URL')}/v1/admin/plans/${id}`, {...body, actor: user.email}, {headers: {Authorization: `Bearer ${token}`}, timeout: 10000});
+      await this.loadPlans(true);
+      return data;
+    } catch (error) {
+      if (axios.isAxiosError(error) && [400, 404].includes(error.response?.status || 0)) throw new BadRequestException(error.response?.data?.error || 'Revisa los datos del plan.');
+      throw new ServiceUnavailableException('No se pudo guardar el plan. Vuelve a intentarlo.');
+    }
   }
 
   async companies(user: AuthTokenPayload) {
@@ -66,6 +116,33 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     if(!token||token.length<32)throw new ServiceUnavailableException('Platform administration is not configured');
     try{return(await axios.post(`${this.config.get<string>('PLATFORM_API_URL')}/v1/admin/companies/${id}/access`,{action:body.action,confirmed:true},{headers:{Authorization:`Bearer ${token}`},timeout:15000})).data;}
     catch(error){if(axios.isAxiosError(error)&&[400,403,404,409].includes(error.response?.status||0))throw new HttpException('No se pudo cambiar el acceso. Actualiza la ficha y verifica que la empresa tenga agente y propietario habilitados.',error.response!.status);throw new ServiceUnavailableException('No se pudo actualizar el acceso. Vuelve a intentarlo.');}
+  }
+
+  /**
+   * Permanently deletes a company: its photos in R2 first, then (in the platform) its database, messages and personal data.
+   * Only the payments are kept, for audit. Safe to repeat if a step failed.
+   */
+  async purgeCompany(user: AuthTokenPayload, id: string, body: Record<string, unknown>) {
+    if (!this.isAdministrator(user)) throw new ForbiddenException('Platform administrator required');
+    if (id === this.config.get<string>('PLATFORM_ADMIN_COMPANY_ID') || id === user.company_id) throw new ForbiddenException('La cuenta administradora está protegida.');
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || body?.confirm !== id) throw new BadRequestException('Escribe el identificador de la empresa para confirmar.');
+    const token = this.config.get<string>('PLATFORM_ADMIN_TOKEN');
+    if (!token || token.length < 32) throw new ServiceUnavailableException('Platform administration is not configured');
+    // Photos first: if this fails nothing else was touched, and the company can be retried.
+    const photos = this.photos ? await this.photos.destroyCompany(id) : 0;
+    try {
+      const { data } = await axios.post(`${this.config.get<string>('PLATFORM_API_URL')}/v1/admin/companies/${id}/purge`, { confirm: id }, { headers: { Authorization: `Bearer ${token}` }, timeout: 60000 });
+      await this.tenants?.forget(id);
+      // Meta numbers are never deleted with the company: they stay recoverable in the shared ledger.
+      await this.waRegistry?.orphanCompany(id).catch(() => this.logger.warn('Could not mark WhatsApp numbers as recoverable'));
+      return { ...data, photos };
+    } catch (error) {
+      if (axios.isAxiosError(error) && [400, 403, 404, 409, 503].includes(error.response?.status || 0)) {
+        throw new HttpException(error.response?.data?.error || 'No se pudo borrar la empresa.', error.response!.status);
+      }
+      this.logger.error('Company purge failed in the platform service');
+      throw new ServiceUnavailableException('El borrado quedó incompleto. Vuelve a intentarlo: es seguro repetirlo.');
+    }
   }
 
   async removeRecord(user: AuthTokenPayload, resource: string, id: string) {
@@ -155,6 +232,10 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit() {
+    if (this.config.get<string>('PLATFORM_API_URL') && this.config.get<string>('PLATFORM_ADMIN_TOKEN')) {
+      void this.loadPlans(true);
+      setInterval(() => void this.loadPlans(true), 60000).unref();
+    }
     if (!this.managed && !this.mongo) return;
     for (const key of ['COMPANY_ID', 'PLATFORM_API_URL', 'PLATFORM_SERVICE_TOKEN']) {
       if (!this.config.get<string>(key)) throw new Error(`${key} is required for platform integration`);

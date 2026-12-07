@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { DatabaseService } from '../database/database.service';
 import { PlatformService } from '../platform/platform.service';
 import { WhatsappConnectionsService } from './whatsapp-connections.service';
+import { graphApiVersion } from './meta-api-version';
 
 export type TemplateButtonInput = { type: 'QUICK_REPLY' | 'URL'; text: string; url?: string };
 export type TemplateImage = { buffer: Buffer; originalname: string; mimetype: string };
@@ -305,5 +306,5 @@ export class WhatsappTemplatesService {
     return fallback;
   }
 
-  private version() { return this.config.get<string>('META_GRAPH_API_VERSION') || 'v25.0'; }
+  private version() { return graphApiVersion(this.config); }
 }

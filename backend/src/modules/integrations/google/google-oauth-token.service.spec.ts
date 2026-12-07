@@ -20,6 +20,16 @@ describe('GoogleOAuthTokenService', () => {
     return { service: new GoogleOAuthTokenService(config as any, connections as any, crypto as any), connections, crypto };
   }
 
+  it('asks only for the non-sensitive Drive permission when connecting Drive alone', () => {
+    const { service } = setup();
+    expect(service.scopesFor('drive')).toEqual([DRIVE]);
+    expect(service.scopesFor('calendar')).toEqual(expect.arrayContaining([EVENTS, FREEBUSY]));
+    expect(service.scopesFor('calendar')).not.toContain(DRIVE);
+    expect(service.scopesFor()).toEqual(expect.arrayContaining([EVENTS, FREEBUSY, DRIVE]));
+    expect(service.hasDriveScope({ scope: `${EVENTS} ${DRIVE}` })).toBe(true);
+    expect(service.hasDriveScope({ scope: EVENTS })).toBe(false);
+  });
+
   it('detects Calendar permissions the user unchecked on the consent screen', () => {
     const { service } = setup();
     expect(service.missingCalendarScopes({ scope: `${EVENTS} ${FREEBUSY} ${DRIVE}` })).toEqual([]);

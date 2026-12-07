@@ -5,6 +5,7 @@ import { BarChart3, Bot, Brain, Building2, CalendarClock, CreditCard, ShoppingBa
 import { Companies } from '@/features/dashboard/companies';
 import { RecordPermissions } from '@/components/list-controls';
 import { AccessRequests } from '@/features/dashboard/access-requests';
+import { PlansAdmin } from '@/features/dashboard/plans-admin';
 import { SettingsFrame } from '@/components/settings-frame';
 import { LegalLinks } from '@/components/legal-links';
 import Script from 'next/script';
@@ -24,6 +25,7 @@ import { MyPlan, PlanCountdown, type PlanInfo, type PlanUsage } from '@/features
 const views = [
   ['companies', 'Empresas · SABERO', Building2],
   ['requests', 'Solicitudes de acceso', Users],
+  ['plansadmin', 'Planes y precios', CreditCard],
   ['overview', 'Inicio', Bot],
   ['contacts', 'Contactos', Users],
   ['opportunities', 'Oportunidades', Target],
@@ -247,7 +249,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
   const canOperate = Boolean(user && ['owner', 'admin'].includes(user.role));
 
   return (
-    <RecordPermissions.Provider value={user}><main className={`min-h-screen bg-sabero-mist ${['companies','requests','links','knowledge','agent','access','templates','contacts'].includes(view) ? 'platform-shell' : ''}`}>
+    <RecordPermissions.Provider value={user}><main className={`dashboard-app min-h-screen bg-[#f6f7f9] ${['companies','requests','plansadmin','links','knowledge','agent','access','templates','contacts'].includes(view) ? 'platform-shell' : ''}`}>
       {menuOpen && (
         <button
           type="button"
@@ -272,7 +274,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
           </button>
         </div>
         <nav id="dashboard-navigation" className="dashboard-navigation mt-5 min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain">
-          {views.filter(([key]) => (!['companies','requests'].includes(key) || platformAdmin) && (key !== 'catalog' || settings?.settings?.catalog_enabled)).map(([key, label, Icon]) => (
+          {views.filter(([key]) => (!['companies','requests','plansadmin'].includes(key) || platformAdmin) && (key !== 'catalog' || settings?.settings?.catalog_enabled)).map(([key, label, Icon]) => (
             <div key={key} className={sidebarCollapsed ? 'xl:[&>p]:hidden' : ''}>
             {key === 'companies' && <p className="mb-3 px-4 text-xs font-semibold uppercase tracking-wider text-blue-200/70">Administración</p>}
             {key === 'overview' && platformAdmin && <p className="mb-3 mt-5 px-4 text-xs font-semibold uppercase tracking-wider text-blue-200/70">Mi empresa</p>}
@@ -294,8 +296,8 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
         </nav>
         <button type="button" onClick={()=>void requestSignOut()} title="Cerrar sesión" aria-label="Cerrar sesión" className={`mt-4 flex min-h-11 shrink-0 items-center gap-3 rounded-xl border-t border-white/10 px-4 text-sm text-blue-200 hover:bg-white/10 ${sidebarCollapsed?'xl:justify-center xl:px-0':''}`}><LogOut className="h-5 w-5 shrink-0"/><span className={sidebarCollapsed?'xl:hidden':''}>Cerrar sesión</span></button>
       </aside>
-      <section className={`transition-[padding] duration-200 motion-reduce:transition-none ${sidebarCollapsed ? 'xl:pl-20' : 'xl:pl-64'}`}>
-        <header className={`sticky top-0 z-20 border-b border-slate-200/70 bg-white/86 px-5 py-4 backdrop-blur xl:px-10 ${['companies','requests','overview','links','knowledge','agent','access','templates'].includes(view)?'xl:hidden':''}`}>
+      <section className={`min-w-0 overflow-x-clip transition-[padding] duration-200 motion-reduce:transition-none ${sidebarCollapsed ? 'xl:pl-20' : 'xl:pl-64'}`}>
+        <header className={`sticky top-0 z-20 border-b border-slate-200/70 bg-white/86 px-5 py-4 backdrop-blur xl:px-10 ${['companies','requests','plansadmin','overview','links','knowledge','agent','access','templates'].includes(view)?'xl:hidden':''}`}>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <button
@@ -306,17 +308,17 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
               >
                 <Menu className="h-5 w-5" />
               </button>
-              {!['companies','requests','overview','links','knowledge','agent','access','templates'].includes(view)&&<div className="min-w-0">
+              {!['companies','requests','plansadmin','overview','links','knowledge','agent','access','templates'].includes(view)&&<div className="min-w-0">
                 <h1 className="text-2xl font-black tracking-[-0.04em] text-sabero-navy sm:text-3xl">{activeTitle}</h1>
               </div>}
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              {!['companies','requests','overview','links','knowledge','agent','access','templates'].includes(view)&&<Button variant="ghost" onClick={() => void refresh()} disabled={loading} aria-label="Actualizar panel"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></Button>}
-              {!['companies','requests','overview','links','knowledge','agent','access','templates'].includes(view) && <StatusPill
+              {!['companies','requests','plansadmin','overview','links','knowledge','agent','access','templates'].includes(view)&&<Button variant="ghost" onClick={() => void refresh()} disabled={loading} aria-label="Actualizar panel"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></Button>}
+              {!['companies','requests','plansadmin','overview','links','knowledge','agent','access','templates'].includes(view) && <StatusPill
                 active={Boolean(summary?.integrations.google_connected)}
                 label={!summary ? 'Cargando Google…' : summary.integrations.google_connected ? 'Google conectado' : 'Google sin vincular'}
               />}
-              {!['companies','requests','overview','links','knowledge','agent','access','templates'].includes(view) && settings?.settings?.scheduling_enabled && <Button variant="ghost" onClick={() => window.open('https://calendar.google.com/calendar/u/0/r', '_blank', 'noopener,noreferrer')}>
+              {!['companies','requests','plansadmin','overview','links','knowledge','agent','access','templates'].includes(view) && settings?.settings?.scheduling_enabled && <Button variant="ghost" onClick={() => window.open('https://calendar.google.com/calendar/u/0/r', '_blank', 'noopener,noreferrer')}>
                 <CalendarClock className="mr-2 h-4 w-4" />Calendar
               </Button>}
             </div>
@@ -326,6 +328,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
           {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
           {view === 'companies' && platformAdmin && <Companies adminCompanyId={companyId} />}
           {view === 'requests' && platformAdmin && <AccessRequests adminCompanyId={companyId} />}
+          {view === 'plansadmin' && platformAdmin && <PlansAdmin />}
           {view === 'contacts' && <Contacts onOpportunity={id => {setFocusedOpportunity(id);void navigateTo('opportunities');}} />}
           {view === 'usage' && <Usage />}
           {view === 'overview' && user && (trialExpired ? <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
@@ -355,7 +358,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
         setPaymentConfirmed(true);
         void bootstrap().catch(()=>{});
       }}/>}
-      {showRenew && !trialExpired && <PlanSubscription owner={user?.role==='owner'} onlyPlan={renewPlan} onClose={()=>setShowRenew(false)} onPaid={()=>{
+      {showRenew && !trialExpired && <PlanSubscription owner={user?.role==='owner'} direct={renewPlan} renewing={Boolean(renewPlan) && renewPlan === planInfo?.plan} onClose={()=>setShowRenew(false)} onPaid={()=>{
         setShowRenew(false);
         watchRenewal(planInfo?.expires_at ?? null);
       }}/>}

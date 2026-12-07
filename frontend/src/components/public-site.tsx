@@ -10,9 +10,11 @@ import { BusinessStories } from '@/components/business-stories';
 import { useActionConfirmation } from '@/components/action-confirmation';
 import { ClosingBand, FloatingAssistant, HomeView, Reveal } from '@/components/public-home';
 import type { PublicGo } from '@/components/public-home';
-import { planBenefits, planNotes, publicPlans } from '@/content/plans';
+import { planBenefits, planNotes } from '@/content/plans';
+import { usePlans } from '@/lib/use-plans';
 import legal from '@/content/legal.json';
 import { pages } from '@/content/seo';
+import { hubs } from '@/content/landing/hubs';
 
 type View = 'inicio' | 'nosotros' | 'planes' | 'casos' | 'acceso';
 type Page = Exclude<View, 'acceso'>;
@@ -27,7 +29,7 @@ const tabs: { id: Page; label: string }[] = [
 
 function viewFromLocation(): View | null {
   if (typeof window === 'undefined') return null;
-  if (window.location.hash === '#acceso' || new URLSearchParams(window.location.search).get('pago') === 'izipay') return 'acceso';
+  if (window.location.hash === '#acceso' || window.location.hash === '#registro' || new URLSearchParams(window.location.search).get('pago') === 'izipay') return 'acceso';
   const path = window.location.pathname.replace(/\/$/, '');
   if (path === '/planes') return 'planes';
   if (path === '/nosotros') return 'nosotros';
@@ -56,6 +58,7 @@ export function PublicSite({ onReady, initialView = 'inicio' }: { onReady: () =>
     const sync = () => {
       const next = viewFromLocation();
       if (!next) return;
+      if (window.location.hash === '#registro') { setAccessMode('register'); setAccessPlan('trial'); }
       setView(next);
       setPaymentReturn(new URLSearchParams(window.location.search).get('pago') === 'izipay');
       if (next !== 'acceso') document.title = titles[next];
@@ -82,7 +85,7 @@ export function PublicSite({ onReady, initialView = 'inicio' }: { onReady: () =>
   return (
     <div className="public-fine min-h-screen bg-[#f4f8f7] text-sabero-navy">
       <header className="sticky top-0 z-30 border-b border-sabero-line/70 bg-white/85 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-5">
           <NavLink target="inicio" go={go} className="block" ><Brand size="hero" /></NavLink>
           <nav aria-label="Secciones" className="hidden items-center gap-1 md:flex">
             {tabs.map(tab => (
@@ -90,7 +93,7 @@ export function PublicSite({ onReady, initialView = 'inicio' }: { onReady: () =>
                 className={`rounded-xl px-4 py-2 text-sm font-bold transition ${view === tab.id ? 'bg-sabero-navy text-white' : 'text-slate-600 hover:bg-sabero-mist hover:text-sabero-electric'}`}>{tab.label}</NavLink>
             ))}
           </nav>
-          <Button onClick={() => void go('acceso')}>Iniciar sesión</Button>
+          <Button className="shrink-0 whitespace-nowrap !min-h-10 !px-3 text-xs sm:!min-h-11 sm:!px-4 sm:text-sm" onClick={() => void go('acceso')}>Iniciar sesión</Button>
         </div>
         <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-5 pb-3 md:hidden">
           {tabs.map(tab => (
@@ -121,7 +124,7 @@ function SiteFooter({ go }: { go: PublicGo }) {
   const linkClass = 'text-sm text-blue-100/80 transition hover:text-sabero-cyan';
   return (
     <footer className="bg-sabero-navy text-white">
-      <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
         <div>
           <Brand dark />
           <p className="mt-4 max-w-xs text-sm leading-6 text-blue-100/80">El agente de ventas que atiende tu WhatsApp, entiende las fotos de tus clientes y agenda reuniones por ti.</p>
@@ -137,6 +140,12 @@ function SiteFooter({ go }: { go: PublicGo }) {
             <li><button type="button" className={linkClass} onClick={() => void go('acceso')}>Iniciar sesión</button></li>
           </ul>
         </nav>
+        <nav aria-label="Explorar">
+          <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-200">Explorar</p>
+          <ul className="mt-4 grid gap-2.5">
+            {Object.values(hubs).map(hub => <li key={hub.path}><Link className={linkClass} href={hub.path}>{hub.menu}</Link></li>)}
+          </ul>
+        </nav>
         <nav aria-label="Legal">
           <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-200">Legal</p>
           <ul className="mt-4 grid gap-2.5">
@@ -147,7 +156,7 @@ function SiteFooter({ go }: { go: PublicGo }) {
         </nav>
         <div>
           <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-200">Empieza hoy</p>
-          <p className="mt-4 text-sm leading-6 text-blue-100/80">Prueba gratis 7 días con las funciones del Básico. Los planes pagos empiezan en US$7 al mes.</p>
+          <p className="mt-4 text-sm leading-6 text-blue-100/80">Prueba gratis 7 días con las funciones del Básico. Los planes pagos son mensuales y se cobran en dólares.</p>
           <Button className="mt-4" onClick={() => void go('acceso', 'register', 'trial')}>Empezar prueba</Button>
         </div>
       </div>
@@ -226,12 +235,13 @@ function About({ go }: { go: PublicGo }) {
 }
 
 function Plans({ go }: { go: PublicGo }) {
+  const publicPlans = usePlans();
   return (
     <section className="relative isolate overflow-hidden bg-[#f4f8f7]">
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[31rem] bg-[radial-gradient(ellipse_at_top,#d8f4ef,transparent_65%),linear-gradient(#edf6fc,transparent)]" />
       <div className="mx-auto max-w-[88rem] px-5 pb-14 pt-12 sm:px-8 sm:pb-20 sm:pt-20">
         <Reveal className="mx-auto max-w-3xl text-center text-sabero-navy">
-          <h1 className="text-balance text-4xl font-black tracking-[-0.05em] sm:text-6xl">Planes para vender por WhatsApp</h1>
+          <h1 className="text-balance text-4xl font-black tracking-[-0.05em] sm:text-6xl">Gestiona y vende con WhatsApp</h1>
           <p className="mx-auto mt-5 max-w-xl text-pretty text-base leading-7 text-slate-600">Elige el plan según el volumen de imágenes que reciben tus conversaciones y el soporte que necesita tu equipo.</p>
         </Reveal>
         <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:mt-14 xl:grid-cols-5">

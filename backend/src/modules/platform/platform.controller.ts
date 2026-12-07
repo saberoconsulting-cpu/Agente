@@ -15,6 +15,13 @@ export class PlatformController {
   company() { return this.platform.managed ? this.platform.company() : { products: ['agent'] }; }
   @Get('capabilities')
   capabilities(@CurrentUser() user: AuthTokenPayload) { return { platform_admin: this.platform.isAdministrator(user) }; }
+  @PublicRoute()
+  @Get('plans')
+  plans() { return this.platform.publicPlans(); }
+  @Get('admin/plans')
+  adminPlans(@CurrentUser() user: AuthTokenPayload) { return this.platform.adminPlans(user); }
+  @Post('admin/plans/:id')
+  savePlan(@CurrentUser() user: AuthTokenPayload, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.platform.savePlan(user, id, body); }
   @Get('plan')
   plan(@CurrentUser() user: AuthTokenPayload) { return this.platform.plan(user); }
   @Post('trial/checkout')
@@ -25,6 +32,8 @@ export class PlatformController {
   companies(@CurrentUser() user: AuthTokenPayload) { return this.platform.companies(user); }
   @Post('admin/companies/:id/access')
   companyAccess(@CurrentUser() user: AuthTokenPayload,@Param('id') id:string,@Body() body:Record<string,unknown>){return this.platform.companyAccess(user,id,body);}
+  @Post('admin/companies/:id/purge')
+  purgeCompany(@CurrentUser() user: AuthTokenPayload,@Param('id') id:string,@Body() body:Record<string,unknown>){return this.platform.purgeCompany(user,id,body);}
   @PublicRoute()
   @Post('access-requests')
   @HttpCode(202)

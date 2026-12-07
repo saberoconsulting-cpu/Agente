@@ -12,6 +12,10 @@ const googleScopes = [
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
   'https://www.googleapis.com/auth/drive.file',
 ];
+export type GoogleConnectionKind = 'drive' | 'calendar' | 'all';
+export const connectionKinds: GoogleConnectionKind[] = ['drive', 'calendar', 'all'];
+const driveScopes = ['https://www.googleapis.com/auth/drive.file'];
+const calendarScopes = googleScopes.filter((scope) => scope.includes('/calendar'));
 // Sin estos dos permisos el bot no puede consultar la agenda ni crear reuniones.
 const requiredCalendarScopes = [
   'https://www.googleapis.com/auth/calendar.events',
@@ -28,6 +32,18 @@ export class GoogleOAuthTokenService {
 
   getScopes(): string[] {
     return googleScopes;
+  }
+
+  /**
+   * Drive solo pide un permiso no sensible: quien conecta únicamente Drive no ve la advertencia de "app no verificada",
+   * que Google reserva para los permisos de Calendar.
+   */
+  scopesFor(kind: GoogleConnectionKind = 'all'): string[] {
+    return kind === 'drive' ? driveScopes : kind === 'calendar' ? calendarScopes : googleScopes;
+  }
+
+  hasDriveScope(tokens: Credentials): boolean {
+    return (tokens.scope || '').split(/\s+/).includes(driveScopes[0]);
   }
 
   /** Permisos de Calendar que Google NO concedió (el usuario puede desmarcarlos al aceptar). */

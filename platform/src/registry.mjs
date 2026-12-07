@@ -3,6 +3,7 @@ import { decrypt, tenantId, tokenHash } from './domain.mjs';
 import { accessRequestSchema } from './access-requests.mjs';
 import { reviewSchema } from './reviews.mjs';
 import { reminderSchema } from './plan-reminders.mjs';
+import { planSchema } from './plans.mjs';
 
 const baseControlSchema = `
 CREATE TABLE IF NOT EXISTS platform_companies (
@@ -14,6 +15,7 @@ CREATE TABLE IF NOT EXISTS platform_companies (
 );
 ALTER TABLE platform_companies ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE platform_companies ADD COLUMN IF NOT EXISTS trial_expires_at timestamptz;
+ALTER TABLE platform_companies ADD COLUMN IF NOT EXISTS purged_at timestamptz;
 CREATE TABLE IF NOT EXISTS platform_products (
  company_id text NOT NULL REFERENCES platform_companies(id),
  product text NOT NULL CHECK(product IN ('agent','crm')),
@@ -26,7 +28,7 @@ CREATE TABLE IF NOT EXISTS platform_service_credentials (
  FOREIGN KEY(company_id,product) REFERENCES platform_products(company_id,product)
 );`;
 
-export const controlSchema = baseControlSchema + accessRequestSchema + reviewSchema + reminderSchema;
+export const controlSchema = baseControlSchema + accessRequestSchema + reviewSchema + reminderSchema + planSchema;
 
 export const contactSchema = `
 CREATE SCHEMA IF NOT EXISTS platform;

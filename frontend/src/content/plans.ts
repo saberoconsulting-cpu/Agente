@@ -11,6 +11,7 @@ export type PublicPlan = {
   contactsShort: string;
   support: { title: string; detail: string };
   highlight?: boolean;
+  catalogPhotos?: number;
 };
 
 export const planBenefits = [

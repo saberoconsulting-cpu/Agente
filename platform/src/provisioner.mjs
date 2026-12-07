@@ -5,6 +5,7 @@ import { createTenant, activateTenantProducts } from './provision.mjs';
 import { ensureOwnerUser } from './access-requests.mjs';
 import { queueNotification } from './access-notifications.mjs';
 import { sendPlanReminders } from './plan-reminders.mjs';
+import { getPlan } from './plans.mjs';
 
 const POLL_MS = Number(process.env.PROVISION_POLL_MS || 15000);
 const imageLimits = new Map([['trial',50],['basic',50],['standard',80],['pro',120],['business',200],['unlimited',500]]);
@@ -58,23 +59,25 @@ async function processJob(ctx, job) {
   const client = await control.connect();
   try {
     await client.query('BEGIN');
-    const locked = (await client.query('SELECT status FROM platform_access_requests WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [request.id])).rows[0];
+    const locked = (await client.query('SELECT status,plan,reviewed_at FROM platform_access_requests WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [request.id])).rows[0];
     if (locked?.status !== 'approved') {
       await client.query('ROLLBACK');
       await control.query("UPDATE platform_access_provisioning SET status='done',updated_at=now() WHERE request_id=$1", [job.request_id]);
       return;
     }
-    const trial = request.plan === 'trial';
-    const imagePlan = request.plan;
-    if (imageLimits.has(imagePlan)) {
+    const trial = locked.plan === 'trial';
+    const imagePlan = locked.plan;
+    const planRow = await getPlan(registry.control, imagePlan).catch(() => null);
+    const imageLimit = planRow ? planRow.images : imageLimits.get(imagePlan);
+    if (imageLimit !== undefined) {
       await database.query(`INSERT INTO agent.vision_settings(company_id,plan,monthly_limit) VALUES($1,$2,$3)
         ON CONFLICT(company_id) DO UPDATE SET plan=excluded.plan,monthly_limit=excluded.monthly_limit,updated_at=now()`,
-      [companyId, imagePlan, imageLimits.get(imagePlan)]);
+      [companyId, imagePlan, imageLimit]);
     }
     await client.query(`UPDATE platform_companies
       SET trial_expires_at=CASE WHEN $2 THEN coalesce(trial_expires_at,now()+interval '168 hours')
-        ELSE greatest(coalesce(trial_expires_at,now()),now())+interval '30 days' END
-      WHERE id=$1`, [companyId, trial]);
+        ELSE coalesce($3::timestamptz,now())+interval '720 hours' END
+      WHERE id=$1`, [companyId, trial, locked.reviewed_at]);
     await client.query(`UPDATE platform_access_requests SET status='active',company_id=$2,activated_by='auto-provisioner',activated_at=now(),updated_at=now() WHERE id=$1`, [request.id, companyId]);
     const result = (await client.query('SELECT * FROM platform_access_requests WHERE id=$1', [request.id])).rows[0];
     await queueNotification(client, result);

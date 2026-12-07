@@ -12,6 +12,7 @@ import { EventsModule } from './events/events.module';
 import { FollowupsModule } from './followups/followups.module';
 import { HealthController } from './health/health.controller';
 import { LeadsModule } from './leads/leads.module';
+import { RetentionModule } from './retention/retention.module';
 import { DatabaseModule } from './database/database.module';
 import { EmbeddingsModule } from './embeddings/embeddings.module';
 import { AiProvidersModule } from './ai-providers/ai-providers.module';
@@ -23,6 +24,7 @@ import { SecurityModule } from './security/security.module';
 import { SyncModule } from './sync/sync.module';
 import { SalesAgentModule } from './sales-agent/sales-agent.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
+import { WhatsappRegistryModule } from './whatsapp/whatsapp-registry.module';
 import { QueueModule } from './queue/queue.module';
 import { OpportunitiesModule } from './opportunities/opportunities.module';
 import { PrismaModule } from '../infrastructure/prisma/prisma.module';
@@ -43,10 +45,12 @@ import { TenancyModule } from './tenancy/tenancy.module';
     SecurityModule,
     DashboardModule,
     LeadsModule,
+    RetentionModule,
     ConversationsModule,
     AgentSettingsModule,
     CatalogModule,
     PlansModule,
+    WhatsappRegistryModule,
     WhatsappModule,
     GoogleIntegrationModule,
     GoogleDriveModule,

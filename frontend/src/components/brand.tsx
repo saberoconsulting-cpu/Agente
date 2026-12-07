@@ -17,7 +17,7 @@ export function Brand({
   return (
     <div
       className={clsx(
-        'flex items-center gap-3',
+        'flex min-w-0 items-center gap-2 sm:gap-3',
         centered && 'justify-center',
         size === 'large' && 'gap-5',
       )}
@@ -31,7 +31,7 @@ export function Brand({
           !logoOnly && prominentMark && 'h-14 w-40',
           !logoOnly && !prominentMark && size === 'default' && 'h-12 w-12 rounded-2xl border-white/15',
           !logoOnly && size === 'large' && 'h-40 w-40 rounded-2xl border-white/10',
-          !logoOnly && size === 'hero' && 'h-10 w-28',
+          !logoOnly && size === 'hero' && 'h-9 w-20 sm:h-10 sm:w-28',
         )}
       >
         <Image
@@ -56,7 +56,7 @@ export function Brand({
                 'font-black tracking-[0.22em]',
                 prominentMark ? 'text-xl tracking-[0.16em] xl:text-2xl' : size === 'default' && 'text-sm',
                 size === 'large' && 'text-2xl',
-                size === 'hero' && 'text-lg',
+                size === 'hero' && 'whitespace-nowrap text-sm tracking-[0.16em] sm:text-lg sm:tracking-[0.22em]',
               )}
             >
               SABERO AI
@@ -66,7 +66,7 @@ export function Brand({
                 'font-semibold uppercase tracking-[0.16em] text-sabero-electric',
                 prominentMark ? 'text-xs tracking-[0.18em] xl:text-sm' : size === 'default' && 'text-xs',
                 size === 'large' && 'text-base',
-                size === 'hero' && 'text-sm',
+                size === 'hero' && 'whitespace-nowrap text-[11px] tracking-[0.1em] sm:text-sm sm:tracking-[0.16em]',
               )}
             >
               Sales Engine

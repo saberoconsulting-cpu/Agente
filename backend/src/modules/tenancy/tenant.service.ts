@@ -75,6 +75,17 @@ export class TenantService implements OnModuleDestroy {
     return end !== undefined && end <= Date.now();
   }
 
+  /** Drops everything cached for a company (its pools and connection) once its database no longer exists. */
+  async forget(companyId: string): Promise<void> {
+    const client = this.clients.get(companyId);
+    const pool = this.pools.get(companyId);
+    this.clients.delete(companyId);
+    this.pools.delete(companyId);
+    this.connections.delete(companyId);
+    this.companyIdsCache = { at: 0, ids: [] };
+    await Promise.allSettled([client?.$disconnect(), pool?.end()]);
+  }
+
   /** Default tenant plus every routed tenant initialized in this process. */
   candidateCompanyIds(): string[] {
     return [this.defaultCompany, ...this.clients.keys()];

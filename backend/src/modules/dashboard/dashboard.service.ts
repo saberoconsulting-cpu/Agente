@@ -1,6 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 
+/** Sales window shown on the board: first half (1-15), second half (16-end) or the whole current month. Dates are UTC. */
+export function salesPeriod(key?: string, now = new Date()) {
+  const year = now.getUTCFullYear(), month = now.getUTCMonth();
+  const day = (offsetMonths: number, dayOfMonth: number) => new Date(Date.UTC(year, month + offsetMonths, dayOfMonth)).toISOString();
+  const half = key === 'q1' || key === 'q2' ? key : key === 'auto' ? (now.getUTCDate() <= 15 ? 'q1' : 'q2') : 'month';
+  if (half === 'q1') return { key: 'q1', starts_at: day(0, 1), ends_at: day(0, 16) };
+  if (half === 'q2') return { key: 'q2', starts_at: day(0, 16), ends_at: day(1, 1) };
+  return { key: 'month', starts_at: day(0, 1), ends_at: day(1, 1) };
+}
+
 @Injectable()
 export class DashboardService {
   constructor(private readonly db: DatabaseService) {}
@@ -17,7 +27,8 @@ export class DashboardService {
     return { company_id: companyId, period: 'current_month', ...result.rows[0] };
   }
 
-  async summary(companyId: string) {
+  async summary(companyId: string, periodKey?: string) {
+    const range = salesPeriod(periodKey);
     const [
       leads,
       conversations,
@@ -57,6 +68,7 @@ export class DashboardService {
            exists (
              select 1 from google_oauth_connections
              where company_id = $1 and revoked_at is null
+               and 'https://www.googleapis.com/auth/calendar.events' = any(scopes)
            ) as google_connected,
            (select count(*)::text from google_drive_files where company_id = $1) as drive_files`,
         [companyId],
@@ -68,14 +80,14 @@ export class DashboardService {
           count(*) filter (where stage = 'propuesta')::text as proposed,
           count(*) filter (where stage = 'ganado')::text as won from opportunities where company_id = $1`, [companyId]),
       this.db.query(
-        `with month as (select date_trunc('month', now()) as starts_at), activity as (
+        `with month as (select $2::timestamptz as starts_at, $3::timestamptz as ends_at), activity as (
           select oa.opportunity_id, oa.activity_type, oa.content from opportunity_activities oa, month
-          where oa.company_id = $1 and oa.created_at >= month.starts_at
+          where oa.company_id = $1 and oa.created_at >= month.starts_at and oa.created_at < month.ends_at
         )
         select
-          (select count(*)::text from opportunities o, month where o.company_id = $1 and o.created_at >= month.starts_at) as created,
+          (select count(*)::text from opportunities o, month where o.company_id = $1 and o.created_at >= month.starts_at and o.created_at < month.ends_at) as created,
           (select count(distinct opportunity_id)::text from activity where activity_type = 'opportunity.stage_changed' and content = 'Etapa: calificado') as qualified,
-          (select count(*)::text from meetings m, month where m.company_id = $1 and m.status = 'booked' and m.created_at >= month.starts_at) as meetings,
+          (select count(*)::text from meetings m, month where m.company_id = $1 and m.status = 'booked' and m.created_at >= month.starts_at and m.created_at < month.ends_at) as meetings,
           (select count(distinct opportunity_id)::text from activity where activity_type = 'opportunity.proposal_created') as proposals,
           (select count(distinct opportunity_id)::text from activity where activity_type = 'opportunity.stage_changed' and content = 'Etapa: ganado') as won,
           (select count(distinct opportunity_id)::text from activity where activity_type = 'opportunity.stage_changed' and content = 'Etapa: perdido') as lost,
@@ -90,11 +102,12 @@ export class DashboardService {
           coalesce((select json_agg(row_to_json(x)) from (
             select coalesce(nullif(service_interest, ''), 'Sin definir') as label, count(*)::int as count, coalesce(sum(estimated_value), 0)::text as value
             from opportunities where company_id = $1 and stage not in ('ganado','perdido') group by service_interest order by count(*) desc limit 8
-          ) x), '[]'::json) as by_service`, [companyId]),
+          ) x), '[]'::json) as by_service`, [companyId, range.starts_at, range.ends_at]),
     ]);
 
     return {
       company_id: companyId,
+      period: range,
       metrics: {
         leads: Number(leads.rows[0].count),
         conversations: Number(conversations.rows[0].count),

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../database/database.service';
 import { PlatformService } from './platform.service';
+import { MessageMutations, NewMessage, PlatformMessageMutations, PostgresMessageMutations } from './message-mutations';
 
 export type MessagePresentation = { sender: 'ai' | 'human' | 'contact' | 'system'; sender_name?: string; attachment?: { id: string; kind: string; filename?: string; mime_type?: string } };
 export interface StoredMessage {
@@ -33,8 +34,14 @@ interface PostgresMessageRow {
 
 @Injectable()
 export class MessageStore {
-  constructor(private readonly platform: PlatformService, private readonly db: DatabaseService) {}
+  private readonly postgres: MessageMutations;
+  private readonly document: MessageMutations;
+  constructor(private readonly platform: PlatformService, private readonly db: DatabaseService) {
+    this.postgres = new PostgresMessageMutations(db);
+    this.document = new PlatformMessageMutations(platform);
+  }
   get mongo() { return this.platform.mongo; }
+  private get mutations() { return this.mongo ? this.document : this.postgres; }
 
   async recordReceipt(companyId: string, providerMessageId: string, status: string, occurredAt: string) {
     this.platform.assertCompany(companyId);
@@ -59,6 +66,18 @@ export class MessageStore {
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10::timestamptz,now())) on conflict(provider_message_id) do nothing returning id`,
       [message.id, input.companyId, input.conversationId, input.providerMessageId, input.direction, input.messageType, input.textBody, JSON.stringify({ provider: input.rawPayload ?? null, _sabero: input.presentation }), input.inboundEventId, input.createdAt || null]);
     return { inserted: !!result.rowCount, id: result.rows[0]?.id || message.id };
+  }
+
+  /** Mirrors an edit/deletion made on the phone. Works the same on PostgreSQL and MongoDB. */
+  async amend(companyId: string, providerMessageId: string, textBody: string) {
+    this.platform.assertCompany(companyId);
+    return this.mutations.amend(companyId, providerMessageId, textBody);
+  }
+
+  /** Bulk insert (history sync). Returns the provider ids that were new; already stored messages are skipped. */
+  async saveMany(messages: NewMessage[]) {
+    for (const message of messages) this.platform.assertCompany(message.companyId);
+    return this.mutations.saveMany(messages);
   }
 
   async summary(companyId: string, ids: string[], direction?: string) {

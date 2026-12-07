@@ -1,27 +1,25 @@
+import type { Metadata } from 'next';
 import legal from '@/content/legal.json';
-import { publicPlans } from '@/content/plans';
+import type { PublicPlan } from '@/content/plans';
 
 export const siteUrl = 'https://agente.saberoconsulting.com';
 export const siteName = 'SABERO AI';
 
 export const keywords = [
+  'agente de WhatsApp con IA',
+  'agente IA para WhatsApp',
+  'chatbot WhatsApp',
+  'agente de ventas IA',
   'agente de ventas con IA',
-  'agentes de ventas en Latinoamérica',
-  'agente de ventas con IA en Perú',
-  'agente de ventas con IA en México',
-  'agente de ventas con IA en Colombia',
-  'agente de ventas con IA en Chile',
-  'agente de ventas con IA en Argentina',
-  'mejor agente de ventas',
-  'agentes avanzados de ventas',
-  'agentes de automatización',
-  'automatizar ventas',
-  'automatización de ventas por WhatsApp',
-  'agentes para el sector inmobiliario',
-  'ventas inmobiliarias con IA',
-  'chatbot de ventas para WhatsApp',
-  'asistente virtual de ventas',
-  'CRM con inteligencia artificial',
+  'vendedor virtual',
+  'asistente virtual WhatsApp',
+  'CRM WhatsApp',
+  'automatización de ventas',
+  'inteligencia artificial para empresas',
+  'bot WhatsApp Business',
+  'agente comercial inteligente',
+  'agente de ventas con IA en Latinoamérica',
+  'automatizar ventas por WhatsApp',
   'SABERO AI',
   'SABERO Consulting',
 ];
@@ -29,13 +27,18 @@ export const keywords = [
 export const pages = {
   home: {
     path: '/',
-    title: 'Agente de ventas con IA en Latinoamérica | Automatiza tus ventas por WhatsApp',
-    description: 'Automatiza tus ventas con el agente de ventas con IA de SABERO: atiende tu WhatsApp 24/7, entiende las fotos de tus clientes, agenda reuniones y da seguimiento. Planes desde US$7.',
+    title: 'Agente de ventas con IA para WhatsApp en Latinoamérica',
+    description: 'Agente de ventas con IA para WhatsApp: atiende a tus clientes 24/7, entiende sus fotos, agenda reuniones y da seguimiento. Prueba gratis 7 días.',
   },
   planes: {
     path: '/planes',
     title: 'Planes y precios del agente de ventas con IA',
-    description: 'Prueba gratis 7 días el agente de ventas en WhatsApp, con lectura de imágenes, agenda y seguimiento. Los planes pagos empiezan en US$7 al mes.',
+    description: 'Prueba gratis 7 días el agente de ventas en WhatsApp, con lectura de imágenes, agenda y seguimiento. Compara los planes mensuales y sus límites.',
+  },
+  casos: {
+    path: '/casos',
+    title: 'Historias de negocios que venden por WhatsApp',
+    description: 'Historias ilustrativas de negocios latinoamericanos que atienden pedidos, reservas y clientes por WhatsApp con un agente de ventas con IA.',
   },
   nosotros: {
     path: '/nosotros',
@@ -74,7 +77,7 @@ export const faq = [
   },
   {
     q: '¿Cuánto cuesta el agente de ventas?',
-    a: 'Los planes son mensuales y van desde US$7 hasta US$45, según la cantidad de imágenes que lee el agente y el nivel de soporte. Todos incluyen el agente de ventas en WhatsApp.',
+    a: 'Los planes son mensuales y se cobran en dólares (USD) con tarjeta. El precio de cada plan depende de los contactos e imágenes que incluye y del nivel de soporte; los valores vigentes están en la página de planes. Todos incluyen el agente de ventas en WhatsApp y puedes empezar con 7 días gratis.',
   },
 ];
 
@@ -87,6 +90,33 @@ const organization = {
   email: legal.email,
 };
 
+export const absolute = (path: string) => `${siteUrl}${path === '/' ? '' : path}`;
+
+export const countries = ['Perú', 'México', 'Colombia', 'Chile', 'Guatemala', 'Panamá', 'El Salvador', 'Bolivia', 'Ecuador'];
+
+/** Metadata for an indexable page: unique title and description, canonical, Open Graph and Twitter card. */
+export function pageMetadata(input: { title: string; description: string; path: string; keywords?: string[]; type?: 'website' | 'article'; published?: string; updated?: string }): Metadata {
+  const { title, description, path } = input;
+  const url = absolute(path);
+  const image = { url: '/opengraph-image', width: 1200, height: 630, alt: 'SABERO AI, agente de ventas con IA para WhatsApp' };
+  return {
+    title,
+    description,
+    keywords: input.keywords,
+    alternates: { canonical: url },
+    openGraph: {
+      title: `${title} | ${siteName}`,
+      description,
+      url,
+      siteName: 'SABERO AI Sales Engine',
+      locale: 'es_LA',
+      images: [image],
+      ...(input.type === 'article' ? { type: 'article', publishedTime: input.published, modifiedTime: input.updated } : { type: 'website' }),
+    },
+    twitter: { card: 'summary_large_image', title: `${title} | ${siteName}`, description, images: [image.url] },
+  };
+}
+
 /** JSON-LD graphs. Only facts that appear on the page; no ratings or reviews. */
 export function siteGraph() {
   return {
@@ -98,8 +128,9 @@ export function siteGraph() {
   };
 }
 
-export function softwareGraph() {
-  const prices = publicPlans.map(plan => plan.price);
+export function softwareGraph(plans: PublicPlan[]) {
+  const paid = plans.filter(plan => plan.price > 0);
+  const prices = paid.map(plan => plan.price);
   return {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
@@ -109,24 +140,64 @@ export function softwareGraph() {
     description: pages.home.description,
     url: siteUrl,
     inLanguage: 'es-419',
-    areaServed: 'Latinoamérica',
+    areaServed: countries.map(name => ({ '@type': 'Country', name })),
     publisher: { '@id': `${siteUrl}/#organization` },
-    offers: {
-      '@type': 'AggregateOffer',
-      priceCurrency: 'USD',
-      lowPrice: Math.min(...prices),
-      highPrice: Math.max(...prices),
-      offerCount: publicPlans.length,
-      offers: publicPlans.map(plan => ({ '@type': 'Offer', name: `Plan ${plan.name}`, price: plan.price, priceCurrency: 'USD', url: `${siteUrl}/planes` })),
-    },
+    ...(paid.length ? {
+      offers: {
+        '@type': 'AggregateOffer',
+        priceCurrency: 'USD',
+        lowPrice: Math.min(...prices),
+        highPrice: Math.max(...prices),
+        offerCount: paid.length,
+        offers: paid.map(plan => ({ '@type': 'Offer', name: `Plan ${plan.name}`, price: plan.price, priceCurrency: 'USD', url: `${siteUrl}/planes` })),
+      },
+    } : {}),
   };
 }
 
-export function faqGraph() {
+export function faqGraph(items: { q: string; a: string }[] = faq) {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: faq.map(item => ({ '@type': 'Question', name: item.q, acceptedAnswer: { '@type': 'Answer', text: item.a } })),
+    mainEntity: items.map(item => ({ '@type': 'Question', name: item.q, acceptedAnswer: { '@type': 'Answer', text: item.a } })),
+  };
+}
+
+export function breadcrumbGraph(trail: { name: string; path: string }[]) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: trail.map((item, index) => ({ '@type': 'ListItem', position: index + 1, name: item.name, item: absolute(item.path) })),
+  };
+}
+
+export function webPageGraph(input: { title: string; description: string; path: string; article?: { published: string; updated: string } }) {
+  const url = absolute(input.path);
+  if (input.article) {
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'Article',
+      headline: input.title,
+      description: input.description,
+      url,
+      mainEntityOfPage: url,
+      inLanguage: 'es-419',
+      datePublished: input.article.published,
+      dateModified: input.article.updated,
+      author: { '@id': `${siteUrl}/#organization` },
+      publisher: { '@id': `${siteUrl}/#organization` },
+      image: `${siteUrl}/opengraph-image`,
+    };
+  }
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    name: input.title,
+    description: input.description,
+    url,
+    inLanguage: 'es-419',
+    isPartOf: { '@id': `${siteUrl}/#website` },
+    publisher: { '@id': `${siteUrl}/#organization` },
   };
 }
 

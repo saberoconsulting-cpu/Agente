@@ -38,72 +38,47 @@ de prueba, según lo indicado por el usuario. No se certifica todavía ese paso.
 - La configuración pública informa que falta el secreto si no existe, sin revelarlo.
 - Una conexión revocada ya no se describe como conectada al refrescar la pantalla.
 
-## Pendientes antes de certificar el alta completa
+## Flujos de Embedded Signup v5
 
-1. **Registro implementado:** la autorización de un número no registrado se guarda
-   como `pending`. El propietario elige un PIN de seis dígitos en Conexiones. El
-   endpoint autenticado `POST /whatsapp/connections/:id/register` verifica la empresa,
-   permisos, WABA y estado real, llama a Meta con `messaging_product=whatsapp` y el PIN,
-   y solo activa la conexión cuando Meta confirma `CONNECTED`. Los errores conservan
-   el estado pendiente y el token cifrado para reintentar sin repetir el consentimiento.
-   No se almacena ni se registra el PIN. Los números ya activos no se vuelven a
-   registrar; un número Business-app no confirmado nunca pasa a `/register`.
-   El SDK usa Embedded Signup v5 y admite los campos nuevos de la sesión. El flujo
-   ofrecido desactiva el alta de coexistencia: la sincronización de historial de
-   WhatsApp Business app no forma parte de esta entrega.
-2. **Meta:** comprobar en el panel los dominios y OAuth de
-   `https://agente.saberoconsulting.com`, modo de la aplicación, acceso avanzado a los
-   permisos y habilitación como proveedor tecnológico. No se inspeccionó ese panel.
-3. **Webhook:** comprobar en Meta la URL HTTPS de `/api/v1/whatsapp/webhook`, token de
-   verificación, suscripción al campo `messages` y recepción real con firma válida.
-   La verificación de firmas y la suscripción por WABA existen en el código.
-4. **Prueba real con dos empresas:** completar el consentimiento de cada propietario,
-   recibir y responder un mensaje de cada número y verificar aislamiento, cancelación,
-   reconexión y revocación. Las pruebas con mocks no sustituyen esta comprobación.
-5. **Escala y concurrencia:** la búsqueda recorre bases empresariales y depende del
-   registro central de empresas activas. Antes de aumentar el volumen, conviene crear
-   un índice central de números con unicidad transaccional entre empresas. La revisión
-   añadida detecta duplicados existentes, pero no garantiza exclusión atómica entre
-   dos altas simultáneas que escriben en bases distintas.
+| Escenario | Selección en Meta | Paso en Sabero |
+| --- | --- | --- |
+| Número nuevo | Seleccionar el portafolio y verificar el número nuevo por SMS o llamada | Activar con un PIN de seis dígitos si Meta indica que el número está pendiente |
+| Coexistence | Conectar la cuenta existente de WhatsApp Business y confirmar desde el teléfono | Comprobar la activación de Cloud API. El historial previo de la app se queda en la app y Sabero procesa los mensajes entrantes nuevos |
+| WAME | Compartir la cuenta propietaria del número. Meta proporciona la cuenta de mensajería del socio | Comprobar enrutamiento en Sabero y configurar en Meta Business Suite qué proveedor atiende cada entrada. Revisar método de pago y plantillas de la cuenta de mensajería |
+| Migración del modelo anterior | En el portafolio propietario, seguir el flujo de Meta con el mismo número y la cuenta de destino. Coordinar con el proveedor el PIN previo si Meta lo exige | Completar la activación con un PIN si Meta deja el número pendiente |
+| Reconexión | Elegir el número ya autorizado o vinculado y volver a conceder los permisos | El identificador de la conexión y las conversaciones de Sabero se conservan cuando Meta devuelve el mismo ID del número |
 
-Referencia de Meta para registro de números:
-https://www.postman.com/meta/whatsapp-business-platform/request/mk4p87j/register-phone-number
+Meta toma la decisión de elegibilidad durante su flujo. El modelo WAME comparte
+la cuenta propietaria del número y mantiene los demás proveedores. La interfaz
+ofrece **Comprobar enrutamiento** para consultar los roles de Sabero. Cuando Meta
+tiene varios proveedores y el enrutamiento está desactivado, todos pueden
+recibir mensajes.
 
-Versión de Embedded Signup:
-https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/version-5
+El backend usa el ID de mensajería para suscribir el webhook, gestionar plantillas
+y seleccionar la cuenta al enviar cuando Embedded Signup lo proporciona. El ID
+del número sigue siendo la clave de entrada de webhooks y de las respuestas
+automáticas. Meta entrega el ID primario de WhatsApp (WAAC) en una fase posterior
+de su lanzamiento. Las conversaciones de Sabero se conservan en la empresa y
+la conexión se actualiza por empresa e ID del número.
 
-## Entrega y aceptación
+## Comprobaciones en producción
 
-Ejecutar desde la raíz del proyecto en una terminal con acceso SSH al VPS:
+1. En Facebook Login for Business, confirmar que la configuración activa tiene
+   WhatsApp Cloud API, modo Live, dominios OAuth de Sabero y acceso avanzado
+   a `whatsapp_business_management` y `whatsapp_business_messaging`.
+2. En WhatsApp > Configuración, confirmar el callback HTTPS
+   `/api/v1/whatsapp/webhook`, el token de verificación, los campos `messages` y `account_update` y el
+   secreto de la misma aplicación. Si se configura Embedded Signup, el backend
+   exige la firma de Meta, aun cuando el entorno indique
+   `WEBHOOK_SIGNATURE_REQUIRED=false`.
+3. Completar los cinco escenarios con números de prueba elegibles y al menos
+   dos empresas. Verificar autorización, mensaje entrante, respuesta desde el
+   mismo número, recibo de entrega, plantillas y enrutamiento con dos socios.
+   Las pruebas locales usan respuestas de Meta simuladas. El Administrador de
+   WhatsApp requiere una sesión autorizada para esta comprobación.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-whatsapp.ps1
-scp deploy/sabero-whatsapp.tar.gz deploy/sabero-whatsapp.tar.gz.sha256 deploy/deploy-whatsapp.sh roberto@209.126.12.205:/tmp/
-ssh -t roberto@209.126.12.205 'sudo bash /tmp/deploy-whatsapp.sh'
-```
-
-El script verifica el paquete, respalda los cuatro archivos de código y el entorno,
-actualiza únicamente el Configuration ID, reconstruye backend, worker y frontend,
-recrea sus contenedores y comprueba la base de datos y el frontend. Reinicia Nginx si
-ese servicio está presente. Si falla, restaura archivos, entorno e imágenes anteriores.
-No publica secretos locales, no inicia otra infraestructura y no aplica migraciones.
-
-Después, cada propietario inicia sesión y completa Conexiones → Conectar WhatsApp.
-Para un número nuevo, activa el número con el PIN y lo conserva en su gestor seguro.
-Ejecutar la prueba real desde la raíz:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File deploy/verify-whatsapp-live.ps1
-```
-
-Solicita las dos cuentas con contraseñas ocultas en la terminal, verifica propietarios
-y empresas distintas, configuración desplegada, números distintos y rechazo de
-registro cruzado. Luego muestra dos textos únicos para enviarlos desde un teléfono de
-prueba a cada número empresarial. Espera hasta tres minutos a recibirlos y a registrar
-una respuesta saliente con recibo `sent`, `delivered` o `read`, comprobando que no se
-mezclen. No envía mensajes por sí mismo. Cierra sus sesiones y guarda únicamente el
-resultado de las comprobaciones en `deploy/whatsapp-live-result.json`.
-
-Esta prueba no está ejecutada: ese archivo no debe presentarse como evidencia de éxito
-hasta completar el flujo real. Las comprobaciones de conversación abarcan las veinte
-conversaciones más recientes y los cien mensajes recientes de cada una.
+- [Embedded Signup v5](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/version-5)
+- [Coexistence](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users)
+- [Onboarding en WAME](https://developers.facebook.com/documentation/business-messaging/whatsapp/account-model-evolution/onboarding)
+- [Migración mediante Embedded Signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/support/migrating-phone-numbers-among-solution-partners-via-embedded-signup)
+- [Enrutamiento](https://developers.facebook.com/documentation/business-messaging/whatsapp/conversation-routing/overview)

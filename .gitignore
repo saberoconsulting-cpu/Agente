@@ -41,3 +41,10 @@ coverage/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Paquetes de despliegue generados (se crean con deploy/package-deploy.sh)
+deploy/*.tar.gz
+deploy/*.tar.gz.sha256
+deploy/revision-servidor.txt
+deploy/revision-pagos.txt
+deploy/reparar-pago.txt

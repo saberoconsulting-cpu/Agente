@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../security/current-user.decorator';
 import { Roles } from '../security/roles.decorator';
 import { AuthTokenPayload } from '../auth/token';
@@ -10,6 +11,15 @@ export class CatalogController {
 
   @Get()
   list(@CurrentUser() user: AuthTokenPayload) { return this.catalog.list(user.company_id); }
+
+  @Put('settings')
+  @Roles('owner', 'admin')
+  saveSettings(@CurrentUser() user: AuthTokenPayload, @Body() body: { business_type?: unknown; country?: unknown }) { return this.catalog.saveSettings(user.company_id, body); }
+
+  @Post('photo')
+  @Roles('owner', 'admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1_600_000, files: 1 } }))
+  photo(@CurrentUser() user: AuthTokenPayload, @UploadedFile() file?: { buffer: Buffer; mimetype: string }) { return this.catalog.uploadPhoto(user.company_id, file); }
 
   @Post()
   @Roles('owner', 'admin')

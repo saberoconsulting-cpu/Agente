@@ -53,7 +53,7 @@ describe('Google connection checks and callback', () => {
   it('does not consider revoked connections active or expose token metadata', async () => {
     const s = setup();
     s.tokens.inspectConnection.mockResolvedValue([{ revoked_at: new Date(), encrypted_tokens: 'private-value' }]);
-    expect(await s.controller.status('company-a')).toEqual({ connected: false, scopes: [], company_id: 'company-a', connected_at: null });
+    expect(await s.controller.status('company-a')).toEqual({ connected: false, drive: false, calendar: false, scopes: [], company_id: 'company-a', connected_at: null });
   });
 
   it('checks calendars and availability without creating meetings or returning event details', async () => {

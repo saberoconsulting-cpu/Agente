@@ -154,3 +154,41 @@ test('Izipay notifications authenticate the order, approve once and queue the em
   assert.equal(emails, 1);
   assert.equal(provisioned, 1);
 });
+
+test('a payment for an earlier order still activates the plan after checkout was opened again', async () => {
+  const env = {IZIPAY_MODE:'PRODUCTION', IZIPAY_USERNAME:'12345678', IZIPAY_PASSWORD_PROD:'prodpassword_fixture',
+    IZIPAY_PUBLIC_KEY_PROD:'publickey_fixture', IZIPAY_HMAC_KEY_PROD:'fixture-hmac'};
+  const config = checkoutConfig(env);
+  const id = '12345678-1234-1234-1234-123456789012';
+  const orderA = id.replaceAll('-', '') + '-aaaaaaaaaaaa', orderB = id.replaceAll('-', '') + '-bbbbbbbbbbbb';
+  const base = {rest:true, site:config.site, mode:'PRODUCTION', renewal:true, plan:'basic', amount:200};
+  // Order B replaced order A when the person opened checkout a second time; A is kept in the history.
+  const row = {id, email:'a@example.test', status:'active', plan:'trial', company_id:'acme',
+    izipay_attempt:{...base, orderId:orderB, formToken:'tok-b', history:[{...base, orderId:orderA}]}};
+  const stored = [];
+  let jobs = 0;
+  const registry = {env, control:{connect:async()=>({release(){}, async query(sql, args) {
+    if (sql.includes('FOR UPDATE')) return {rows:[row]};
+    if (sql.startsWith('UPDATE platform_access_requests SET izipay_attempt')) { row.izipay_attempt = args[1]; stored.push(args[1]); return {rows:[]}; }
+    if (sql.includes("SET status='approved'")) { row.status = 'approved'; row.plan = args[2]; return {rows:[row]}; }
+    if (sql.includes('INSERT INTO platform_access_provisioning')) jobs++;
+    return {rows:[]};
+  }})}};
+  const answer = order => {
+    const raw = JSON.stringify({shopId:config.site, orderStatus:'PAID', orderCycle:'CLOSED',
+      orderDetails:{orderId:order, mode:'PRODUCTION', orderTotalAmount:200, orderCurrency:'USD'},
+      transactions:[{operationType:'DEBIT', uuid:'uuid-' + order.slice(-4)}]});
+    return {'kr-answer':raw, 'kr-hash':createHmac('sha256', config.hmacKey).update(raw).digest('hex')};
+  };
+  // An order that was never opened is still refused.
+  await assert.rejects(receiveRestPayment(registry, answer(id.replaceAll('-', '') + '-cccccccccccc'), true), {status:409});
+  assert.equal(jobs, 0);
+  // The earlier order is recognised, becomes the current one and activates the plan once.
+  assert.equal((await receiveRestPayment(registry, answer(orderA), true)).paid, true);
+  assert.equal(row.plan, 'basic');
+  assert.equal(jobs, 1);
+  assert.equal(stored[0].orderId, orderA);
+  assert.equal(stored[0].history.length, 1);
+  assert.equal(stored[0].history[0].orderId, orderB);
+  assert.equal(stored[0].formToken, undefined);
+});

@@ -1,5 +1,13 @@
+# Container logs rotate (3 x 10 MB each) so they can never fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   backend:
+    logging: *logging
     build:
       context: ./backend
     env_file:
@@ -20,6 +28,7 @@ services:
       start_period: 20s
 
   frontend:
+    logging: *logging
     build:
       context: ./frontend
       args:
@@ -37,6 +46,7 @@ services:
     restart: unless-stopped
 
   worker:
+    logging: *logging
     build:
       context: ./backend
     env_file:
@@ -53,6 +63,7 @@ services:
     restart: unless-stopped
 
   nginx:
+    logging: *logging
     image: nginx:1.27-alpine
     depends_on:
       - frontend

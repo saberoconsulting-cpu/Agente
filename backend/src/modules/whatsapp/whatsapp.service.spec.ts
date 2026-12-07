@@ -69,6 +69,30 @@ describe('WhatsappService connection resolution', () => {
     expect(connections.decryptAccessToken).toHaveBeenCalled();
   });
 
+  it('uses the receiving number and its Messaging account for replies', async () => {
+    const { service, connections } = createService({
+      company_id: 'tenant-1', phone_number_id: 'tenant-phone', metadata: { messaging_account_id: '101' },
+    });
+    await expect((service as any).resolveSendCredentials('tenant-1', 'tenant-phone')).resolves.toEqual({
+      token: 'tenant-token', phoneNumberId: 'tenant-phone', messagingAccountId: '101',
+    });
+    expect(connections.findActiveForCompany).toHaveBeenCalledWith('tenant-1', 'tenant-phone');
+  });
+
+  it('requires the Meta signature when Embedded Signup is configured', () => {
+    const { service, config } = createService();
+    config.get.mockImplementation((key: string) => key === 'WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID' ? '123' : '');
+    expect(() => (service as any).validateSignature()).toThrow('Missing Meta signature');
+  });
+
+  it('does not treat standby traffic as incoming conversations', () => {
+    const { service } = createService();
+    expect((service as any).extractMessages({ entry: [{ changes: [{
+      field: 'standby', value: { metadata: { phone_number_id: 'tenant-phone' },
+        messages: [{ id: 'standby-1', from: '51900000000' }] },
+    }] }] })).toEqual([]);
+  });
+
   it('uses the server number for the platform owner company without its own connection', async () => {
     const { service } = createService();
 
@@ -108,7 +132,7 @@ describe('WhatsappService connection resolution', () => {
     );
     expect(agent.respondToMessage).toHaveBeenCalledWith({ companyId: 'sabero', message: 'Hola',
       conversationId: 'conversation-1', leadId: 'lead-1', inboundMessageId: 'inbound-1' });
-    expect(send).toHaveBeenCalledWith('51900000000', 'Hola desde SABERO', 'sabero');
+    expect(send).toHaveBeenCalledWith('51900000000', 'Hola desde SABERO', 'sabero', 'global-phone');
   });
 
   it('does not generate another answer for a duplicate webhook message', async () => {

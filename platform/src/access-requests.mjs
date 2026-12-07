@@ -3,6 +3,7 @@ import {notificationSchema,queueNotification} from './access-notifications.mjs';
 import {randomBytes, randomInt, scrypt, timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {checkoutConfig, checkoutForm, createRestToken, planAmounts} from './izipay.mjs';
+import {planAmount} from './plans.mjs';
 
 const derivePassword = promisify(scrypt);
 
@@ -20,7 +21,9 @@ ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS rejection_reason t
 ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS password_hash text;
 ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS plan text;
 ALTER TABLE platform_access_requests ADD COLUMN IF NOT EXISTS izipay_attempt jsonb;
-CREATE UNIQUE INDEX IF NOT EXISTS platform_access_requests_open_email ON platform_access_requests(lower(email)) WHERE status <> 'rejected';
+-- Removed requests (a company deleted for good keeps only its payments) must not block the same email from signing up again.
+DROP INDEX IF EXISTS platform_access_requests_open_email;
+CREATE UNIQUE INDEX IF NOT EXISTS platform_access_requests_open_email_v2 ON platform_access_requests(lower(email)) WHERE status <> 'rejected' AND deleted_at IS NULL;
 CREATE TABLE IF NOT EXISTS platform_access_provisioning (
  request_id uuid PRIMARY KEY REFERENCES platform_access_requests(id),
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','done','failed')),
@@ -94,7 +97,7 @@ export async function submitRequest(registry, origin, body) {
         row.business_name = value.business_name;
         await control.query('UPDATE platform_access_requests SET business_name=$2 WHERE id=$1', [row.id, row.business_name]);
       }
-      Object.assign(response, await openCheckout(control, config, row, value.plan));
+      Object.assign(response, await openCheckout(registry, control, config, row, value.plan));
     }
     await control.query('COMMIT');
     return response;
@@ -106,18 +109,25 @@ export async function submitRequest(registry, origin, body) {
   }
 }
 
-async function openCheckout(control, config, row, requestedPlan) {
+async function openCheckout(registry, control, config, row, requestedPlan) {
   const previous = row.izipay_attempt;
   // An active account is converting or renewing: every checkout is a new order, so an old payment can never be replayed.
   const renewal = row.status === 'active';
   if (!previous || previous.retryable || renewal) {
     const plan = renewal || row.plan === 'trial' ? requestedPlan : row.plan || requestedPlan;
     const attempt = {
-      plan, amount: planAmounts.get(plan), ...(renewal ? {renewal: true} : {}),
+      plan, amount: await planAmount(control, plan), ...(renewal ? {renewal: true} : {}),
       date: new Date().toISOString().slice(0, 19).replace(/\D/g, ''),
       transaction: randomInt(36 ** 6).toString(36).toUpperCase().padStart(6, '0'),
       site: config.site, mode: config.mode,
     };
+    // Opening checkout again must not orphan an order the person may still be paying: keep the recent unpaid ones so a late
+    // confirmation from Izipay still finds its order.
+    if (previous) {
+      const {history = [], formToken, ...older} = previous;
+      const kept = [...history, older].filter(order => !order.paid).slice(-5);
+      if (kept.length) attempt.history = kept;
+    }
     if (config.rest) {
       attempt.rest = true;
       attempt.orderId = `${row.id.replaceAll('-', '')}-${randomBytes(6).toString('hex')}`;
@@ -150,7 +160,7 @@ export async function trialCheckout(registry, companyId, email, plan) {
     if (!row) fail('La suscripción no está disponible para esta cuenta.', 409);
     // A plan in force can only be renewed; a different plan is chosen once it ends (or when leaving the trial).
     const chosen = row.plan === 'trial' || row.access_expired ? plan : row.plan;
-    const result = await openCheckout(control, config, row, chosen);
+    const result = await openCheckout(registry, control, config, row, chosen);
     await control.query('COMMIT');
     return result;
   } catch (error) {

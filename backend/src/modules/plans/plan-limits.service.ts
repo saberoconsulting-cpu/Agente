@@ -52,10 +52,13 @@ export class PlanLimitsService {
       `select count(*) filter (where admitted)::int as attended, count(*) filter (where not admitted)::int as waiting
        from contact_usage where company_id=$1 and month=$2`, [companyId, period]);
     const limit = VISION_PLANS[plan].contacts;
+    // The catalog table only exists once a company opens its catalog.
+    const photos = await this.db.query<{ total: number }>('select count(*)::int as total from catalog_products where company_id=$1 and image_url is not null', [companyId]).then(result => result.rows[0]?.total ?? 0).catch(() => 0);
     return {
       plan, plan_label: VISION_PLANS[plan].label, period,
       contacts: { used: counts.rows[0]?.attended ?? 0, limit: limit || null, not_attended: counts.rows[0]?.waiting ?? 0 },
       images: { used: vision.platform_used, limit: vision.monthly_limit, own_key: vision.has_own_key },
+      catalog_photos: { used: photos, limit: VISION_PLANS[plan].catalogPhotos },
     };
   }
 }

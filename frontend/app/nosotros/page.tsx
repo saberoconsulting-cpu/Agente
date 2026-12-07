@@ -1,14 +1,14 @@
 import type { Metadata } from 'next';
 import { PublicRoute } from '@/components/public-route';
-import { pages } from '@/content/seo';
+import { breadcrumbGraph, jsonLd, pageMetadata, pages } from '@/content/seo';
 
-export const metadata: Metadata = {
-  title: pages.nosotros.title,
-  description: pages.nosotros.description,
-  alternates: { canonical: pages.nosotros.path },
-  openGraph: { title: pages.nosotros.title, description: pages.nosotros.description, url: pages.nosotros.path, locale: 'es_LA', type: 'website' },
-};
+export const metadata: Metadata = pageMetadata(pages.nosotros);
 
-export default function NosotrosPage() {
-  return <PublicRoute view="nosotros" />;
+export default function Page() {
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbGraph([{ name: 'Inicio', path: '/' }, { name: pages.nosotros.title, path: pages.nosotros.path }])) }} />
+      <PublicRoute view="nosotros" />
+    </>
+  );
 }

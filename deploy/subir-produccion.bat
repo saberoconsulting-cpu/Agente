@@ -13,8 +13,12 @@ if not exist deploy\agente-plataforma.tar.gz (
 
 echo.
 echo === 1/2 Subiendo paquete y script al servidor ===
-scp deploy\agente-plataforma.tar.gz deploy\agente-plataforma.tar.gz.sha256 deploy\deploy-production.sh roberto@209.126.12.205:/tmp/
-if errorlevel 1 (
+rem Fotos del catalogo (Cloudflare R2): se envian solo las lineas R2_ de backend\.env.production; el despliegue las fusiona en el entorno del servidor.
+if exist backend\.env.production (findstr /b "R2_" backend\.env.production > deploy\r2.env.tmp) else (type nul > deploy\r2.env.tmp)
+scp deploy\agente-plataforma.tar.gz deploy\agente-plataforma.tar.gz.sha256 deploy\deploy-production.sh deploy\r2.env.tmp roberto@209.126.12.205:/tmp/
+set "scpResult=!errorlevel!"
+del /q deploy\r2.env.tmp 2>nul
+if not "!scpResult!"=="0" (
   echo ERROR: no se pudo subir. Revisa la contrasena e intenta de nuevo.
   exit /b 1
 )

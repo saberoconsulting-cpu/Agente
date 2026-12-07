@@ -95,10 +95,59 @@ export function LineAreaChart({points,ariaLabel,valueLabel='eventos',formatValue
   </div>;
 }
 
-export function DonutChart({segments,centerLabel='oportunidades'}:{segments:Array<{label:string;value:number}>;centerLabel?:string}){
-  const total=segments.reduce((sum,item)=>sum+item.value,0),radius=64,circumference=2*Math.PI*radius;
-  let offset=0;
+/** Ordered categorical colours: blue, deep blue, green first (the reference look), then softer accents. */
+export const CATEGORICAL=['#1A73F0','#0F4FB8','#16A36A','#38BDF8','#F59E0B','#94A3B8'];
+
+/** Vertical columns with soft grid lines; each column is named and valued underneath, like a report card. */
+export function ColumnChart({items,ariaLabel,format=compact,height=220,colors=CATEGORICAL}:{items:Array<{label:string;value:number}>;ariaLabel:string;format?:(value:number)=>string;height?:number;colors?:string[]}){
+  if(!items.length)return <ChartEmpty>Sin datos disponibles.</ChartEmpty>;
+  const ticks=niceTicks(Math.max(1,...items.map(item=>item.value)));
+  const max=ticks[ticks.length-1]||1;
+  return <div role="img" aria-label={ariaLabel} className="relative min-w-0 pl-11">
+    <div aria-hidden="true" className="pointer-events-none absolute left-0 right-0 top-0" style={{height}}>
+      {ticks.map(tick=><div key={tick} className="absolute inset-x-0" style={{bottom:`${tick/max*100}%`}}><span className="absolute -translate-y-1/2 text-[11px] tabular-nums text-slate-400" style={{left:0}}>{format(tick)}</span><span className={`absolute left-11 right-0 border-t ${tick===0?'border-slate-300':'border-dashed border-slate-200'}`}/></div>)}
+    </div>
+    <div className="relative flex min-w-0 gap-2 sm:gap-4">
+      {items.map((item,index)=>{
+        const color=colors[index%colors.length],pct=item.value>0?Math.max(2,item.value/max*100):0;
+        return <div key={`${item.label}-${index}`} className="group flex min-w-0 flex-1 flex-col items-center">
+          <div className="relative flex w-full items-end justify-center" style={{height}}>
+            <span className="pointer-events-none absolute z-10 -translate-y-1 whitespace-nowrap rounded-lg bg-sabero-navy px-2.5 py-1 text-xs font-semibold text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100" style={{bottom:`calc(${pct}% + 6px)`}}>{item.label}: {format(item.value)}</span>
+            <div className="chart-col w-full max-w-[64px] rounded-t-xl transition-[filter] group-hover:brightness-110" style={{height:`${pct}%`,background:color,animationDelay:`${index*70}ms`}}/>
+          </div>
+          <div className="mt-3 flex w-full min-w-0 flex-col items-center gap-1 text-center">
+            <span aria-hidden="true" className="h-2 w-2 rounded-[2px]" style={{background:color}}/>
+            <span className="w-full truncate text-xs text-slate-600" title={item.label}>{item.label}</span>
+            <strong className="text-xs font-bold tabular-nums text-sabero-electric">{format(item.value)}</strong>
+          </div>
+        </div>;
+      })}
+    </div>
+  </div>;
+}
+
+/** Thick ring with the total in the middle and a legend that names and counts every slice. */
+export function DonutChart({segments,centerLabel='oportunidades',unit='',colors=CATEGORICAL}:{segments:Array<{label:string;value:number}>;centerLabel?:string;unit?:string;colors?:string[]}){
+  const total=segments.reduce((sum,item)=>sum+item.value,0),radius=62,stroke=26,circumference=2*Math.PI*radius;
   if(!total)return <ChartEmpty>Sin datos suficientes para mostrar la distribución.</ChartEmpty>;
-  const arcs=segments.map((segment,index)=>{const length=segment.value/total*circumference,visible=Math.max(0,length-2);const arc=<circle key={segment.label} cx="88" cy="88" r={radius} fill="none" stroke={CHART_PALETTE[index%CHART_PALETTE.length]} strokeWidth="18" strokeDasharray={`${visible} ${circumference-visible}`} strokeDashoffset={-offset} transform="rotate(-90 88 88)" className="chart-ring-segment" style={{animationDelay:`${index*70}ms`}}/>;offset+=length;return arc;});
-  return <div className="flex flex-col items-center gap-7 sm:flex-row sm:items-center"><svg viewBox="0 0 176 176" className="h-44 w-44 shrink-0" role="img" aria-label="Distribución por servicio"><circle cx="88" cy="88" r={radius} fill="none" stroke="#EDF2F5" strokeWidth="18"/>{arcs}<text x="88" y="83" textAnchor="middle" fill="#16324A" fontSize="28" fontWeight="700">{total}</text><text x="88" y="104" textAnchor="middle" fill="#7C8A9A" fontSize="10">{centerLabel}</text></svg><ul className="grid w-full flex-1 gap-3">{segments.map((segment,index)=><li key={segment.label} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 text-sm"><span className="h-2.5 w-2.5 rounded-full" style={{backgroundColor:CHART_PALETTE[index%CHART_PALETTE.length]}}/><span className="truncate text-slate-600">{segment.label}</span><span className="tabular-nums text-slate-500"><strong className="font-semibold text-slate-700">{segment.value}</strong> · {Math.round(segment.value/total*100)}%</span></li>)}</ul></div>;
+  let offset=0;
+  const arcs=segments.map((segment,index)=>{
+    const length=segment.value/total*circumference,visible=Math.max(0,length-(segments.length>1?2:0));
+    const arc=<circle key={`${segment.label}-${index}`} cx="88" cy="88" r={radius} fill="none" stroke={colors[index%colors.length]} strokeWidth={stroke} strokeDasharray={`${visible} ${circumference-visible}`} strokeDashoffset={-offset} transform="rotate(-90 88 88)" className="chart-ring-segment" style={{animationDelay:`${index*90}ms`}}><title>{`${segment.label}: ${segment.value}`}</title></circle>;
+    offset+=length;
+    return arc;
+  });
+  return <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center sm:gap-8">
+    <div className="relative h-44 w-44 shrink-0">
+      <svg viewBox="0 0 176 176" className="h-full w-full" role="img" aria-label={`${total} ${centerLabel} en total`}><circle cx="88" cy="88" r={radius} fill="none" stroke="#EEF2F7" strokeWidth={stroke}/>{arcs}</svg>
+      <div className="pointer-events-none absolute inset-0 grid place-content-center text-center"><strong className="text-2xl font-bold leading-none tabular-nums text-sabero-navy">{total}{unit}</strong><span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{centerLabel}</span></div>
+    </div>
+    <ul className="grid w-full min-w-0 gap-2.5">
+      {segments.map((segment,index)=><li key={`${segment.label}-${index}`} className="flex min-w-0 items-center gap-3 text-sm">
+        <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-[3px]" style={{background:colors[index%colors.length]}}/>
+        <span className="min-w-0 flex-1 truncate text-slate-600" title={segment.label}>{segment.label}</span>
+        <strong className="shrink-0 tabular-nums text-sabero-navy">{segment.value}</strong>
+      </li>)}
+    </ul>
+  </div>;
 }

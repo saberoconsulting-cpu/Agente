@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'crypto';
 import { google } from 'googleapis';
 import { DatabaseService } from '../../database/database.service';
 import { AuthTokenPayload } from '../../auth/token';
-import { GoogleOAuthTokenService } from './google-oauth-token.service';
+import { connectionKinds, GoogleConnectionKind, GoogleOAuthTokenService } from './google-oauth-token.service';
 import { TenantService } from '../../tenancy/tenant.service';
 import { tenantContext } from '../../tenancy/tenant-context';
 
@@ -39,9 +39,10 @@ export class GoogleCalendarService {
     private readonly tenants: TenantService,
   ) {}
 
-  async getAuthUrl(user: AuthTokenPayload): Promise<string> {
+  async getAuthUrl(user: AuthTokenPayload, kind: GoogleConnectionKind = 'all'): Promise<string> {
     const oauth2Client = this.tokens.createOAuthClient();
-    const state = randomBytes(32).toString('base64url');
+    // The requested kind travels in the state ("<random>.<kind>"); the random part is base64url so it never contains a dot.
+    const state = `${randomBytes(32).toString('base64url')}.${kind}`;
     await this.db.query(
       `insert into google_oauth_states (state_hash, company_id, user_id, expires_at)
        values ($1, $2, $3, now() + interval '10 minutes')`,
@@ -51,7 +52,10 @@ export class GoogleCalendarService {
     return oauth2Client.generateAuthUrl({
       access_type: 'offline',
       prompt: 'consent',
-      scope: this.tokens.getScopes(),
+      scope: this.tokens.scopesFor(kind),
+      // Keeps what the company already granted when a connection is added. A Drive-only request from a company that never
+      // granted Calendar must not carry Calendar along, or Google would show the "unverified app" warning for Drive too.
+      include_granted_scopes: kind !== 'drive' || (await this.hasCalendarGrant(user.company_id)),
       state,
     });
   }
@@ -82,7 +86,9 @@ export class GoogleCalendarService {
       const { tokens } = await oauth2Client.getToken(code);
       // Sin refresh_token la conexión dejaría de funcionar en una hora.
       if (!tokens.refresh_token) throw new Error('missing_refresh_token');
-      if (this.tokens.missingCalendarScopes(tokens).length) throw new Error('missing_calendar_permissions');
+      const kind = this.kindOf(state);
+      if (kind !== 'drive' && this.tokens.missingCalendarScopes(tokens).length) throw new Error('missing_calendar_permissions');
+      if (kind === 'drive' && !this.tokens.hasDriveScope(tokens)) throw new Error('missing_drive_permissions');
       await this.tenants.ensure(resolvedCompanyId);
       await tenantContext.run({ companyId: resolvedCompanyId }, () => this.tokens.saveTokens(resolvedCompanyId, tokens));
       return tokens;
@@ -177,6 +183,17 @@ export class GoogleCalendarService {
     const calendarId = this.config.get<string>('GOOGLE_CALENDAR_ID');
     if (!calendarId) throw new Error('GOOGLE_CALENDAR_ID is required');
     return calendarId;
+  }
+
+  private async hasCalendarGrant(companyId: string) {
+    const rows = await this.tokens.inspectConnection(companyId);
+    const active = rows.find((row) => !row.revoked_at);
+    return Boolean(active?.scopes?.some((scope: string) => scope.includes('/auth/calendar')));
+  }
+
+  private kindOf(state: string): GoogleConnectionKind {
+    const kind = state.split('.')[1] as GoogleConnectionKind | undefined;
+    return kind && connectionKinds.includes(kind) ? kind : 'all';
   }
 
   private hashState(state: string) {

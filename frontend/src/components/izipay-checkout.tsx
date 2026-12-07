@@ -67,7 +67,7 @@ function loadCheckout(publicKey: string) {
   return sdk;
 }
 
-export function IzipayCheckout({checkout, onBack, onPaid, backLabel = 'Volver al registro'}: {checkout: EmbeddedCheckout; onBack: () => void; onPaid: () => void; backLabel?: string}) {
+export function IzipayCheckout({checkout, onBack, onPaid, backLabel = 'Volver al registro', compact = false}: {checkout: EmbeddedCheckout; onBack: () => void; onPaid: () => void; backLabel?: string; compact?: boolean}) {
   const [message, setMessage] = useState('Cargando Izipay…');
   const paid = useRef(onPaid);
   paid.current = onPaid;
@@ -102,6 +102,17 @@ export function IzipayCheckout({checkout, onBack, onPaid, backLabel = 'Volver al
     });
     return () => {active = false;};
   }, [checkout]);
+
+  if (compact) {
+    return (
+      <section className="mx-auto w-full max-w-md">
+        <link rel="stylesheet" href={sdkPath + 'ext/classic-reset.css'}/>
+        {message && <p role="status" className="mb-3 text-center text-sm text-slate-600">{message}</p>}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_8px_30px_rgba(15,23,42,0.06)] sm:p-5"><div id="izipay-embedded-form"><div className="kr-embedded"/></div></div>
+        <div className="mt-4 flex justify-center"><Button variant="ghost" onClick={onBack}>{backLabel}</Button></div>
+      </section>
+    );
+  }
 
   return (
     <section className="mx-auto max-w-xl px-5 py-8">

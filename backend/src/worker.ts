@@ -5,7 +5,10 @@ import { FollowupsService } from './modules/followups/followups.service';
 import { GoogleDriveService } from './modules/google-drive/google-drive.service';
 import { OpportunitiesService } from './modules/opportunities/opportunities.service';
 import { PlatformService } from './modules/platform/platform.service';
+import { RetentionService } from './modules/retention/retention.service';
 import { TenantService } from './modules/tenancy/tenant.service';
+import { WhatsappReplyGuard } from './modules/whatsapp/events/whatsapp-reply-guard';
+import { WhatsappEventsService } from './modules/whatsapp/events/whatsapp-events.service';
 import { tenantContext } from './modules/tenancy/tenant-context';
 import { processWorkerJob, WORKER_POLL_INTERVAL_MS } from './worker-job';
 
@@ -17,6 +20,8 @@ async function run() {
   const opportunities = app.get(OpportunitiesService);
   const platform = app.get(PlatformService);
   const tenants = app.get(TenantService);
+  const retention = app.get(RetentionService);
+  const whatsappEvents = app.get(WhatsappEventsService);
   let running = false;
   const tick = async () => {
     if (running) return;
@@ -53,12 +58,38 @@ async function run() {
         await tenantContext.run({ companyId }, async () => {
           await drive.enqueueAllCompanies();
           await opportunities.enqueueReviewAllCompanies();
+          await retention.purgeIfDue(companyId).catch(error => console.warn(`Retention postponed for ${companyId}`, { error: error instanceof Error ? error.message : 'Unavailable' }));
         });
       } catch (error) {
         console.warn(`Enqueue postponed for ${companyId}`, { error: error instanceof Error ? error.message : 'Dependency unavailable' });
       }
     }
   };
+  // WhatsApp webhook events live in ONE shared queue, so draining costs the same for 10 or 10,000 companies.
+  // Several workers can run side by side: claims use SKIP LOCKED and an unfinished lease expires.
+  // Several independent lanes: a slow AI reply holds one lane, never the whole queue. Workers on other machines
+  // can run the same loop at the same time (FOR UPDATE SKIP LOCKED), which is how throughput scales out.
+  const EVENT_BATCH = Number(process.env.WHATSAPP_EVENT_BATCH || 10);
+  const EVENT_LANES = Math.max(1, Number(process.env.WHATSAPP_EVENT_LANES || 4));
+  const EVENT_CONCURRENCY = Number(process.env.WHATSAPP_EVENT_CONCURRENCY || 5);
+  const replyGuard = app.get(WhatsappReplyGuard);
+  const lane = async () => {
+    let busy = false;
+    const run = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        let claimed: number;
+        do claimed = await whatsappEvents.drain(EVENT_BATCH, EVENT_CONCURRENCY);
+        while (claimed >= EVENT_BATCH);
+      } catch (error) {
+        console.warn('WhatsApp event drain postponed', { error: error instanceof Error ? error.message : 'Unavailable' });
+      } finally { busy = false; }
+    };
+    setInterval(() => void run(), Number(process.env.WHATSAPP_EVENT_POLL_MS || 1000));
+  };
+  for (let index = 0; index < EVENT_LANES; index++) await lane();
+  setInterval(() => void Promise.all([whatsappEvents.purge(), replyGuard.purge()]).catch(() => undefined), 6 * 3600 * 1000);
   await enqueueAll();
   await tick();
   setInterval(() => void tick(), WORKER_POLL_INTERVAL_MS);
