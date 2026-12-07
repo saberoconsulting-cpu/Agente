@@ -4,6 +4,13 @@ const { Pool } = require('pg');
 const { readdirSync, readFileSync } = require('fs');
 const { join } = require('path');
 
+// The SSL policy is set explicitly below; sslmode/sslrootcert in the URL would override it (and drop the CA).
+function cleanUrl(url) {
+  const [base, query = ''] = url.split('?');
+  const kept = query.split('&').filter(part => part && !/^(schema|sslmode|sslrootcert|sslcert|sslkey|uselibpqcompat)=/.test(part));
+  return kept.length ? `${base}?${kept.join('&')}` : base;
+}
+
 async function main() {
   const url = process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is required');
@@ -11,7 +18,7 @@ async function main() {
   const caFile = process.env.DATABASE_SSL_CA_FILE;
   const ca = process.env.DATABASE_SSL_CA || (caFile ? readFileSync(caFile, 'utf8') : undefined);
   const ssl = process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: process.env.NODE_ENV === 'production', ...(ca ? { ca } : {}) };
-  const pool = new Pool({ connectionString: url.replace(/[?&]schema=[^&]*/, ''), ssl, max: 1,
+  const pool = new Pool({ connectionString: cleanUrl(url), ssl, max: 1,
     ...(process.env.DATABASE_SCHEMA === 'agent' ? { options: '-c search_path=agent,public' } : {}) });
   const dir = join(__dirname, '..', 'prisma', 'shared');
   try {
