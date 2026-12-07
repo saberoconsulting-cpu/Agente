@@ -57,7 +57,7 @@ describe('VisionService', () => {
     const { service, db } = build({ settings: { monthly_limit: 0, plan: 'none', provider: null, api_key_encrypted: null } }, { PLATFORM_ADMIN_COMPANY_ID: 'sabero' });
     await expect(service.describe('sabero', jpeg, 'image/jpeg')).resolves.toMatchObject({ status: 'ok' });
     const reserve = (db.query.mock.calls as unknown[][]).find(([sql]) => /insert into vision_usage\(company_id,month,platform_count\)/.test(String(sql)))!;
-    expect(reserve[1][2]).toBe(1_000_000);
+    expect((reserve[1] as number[])[2]).toBe(1_000_000);
   });
 
   it('gives the allowance back when the provider fails', async () => {
