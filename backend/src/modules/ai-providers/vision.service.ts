@@ -76,7 +76,7 @@ export class VisionService {
         await this.addUsage(companyId, settings.plan === 'trial' ? 'trial' : VisionService.month());
         return { status: 'ok', text, source: 'own' };
       }
-      const platformKey = this.config.get<string>('VISION_API_KEY');
+      const platformKey = this.platformKey();
       const provider = this.platformProvider();
       if (!platformKey || !provider) return { status: 'unavailable' };
       const period = settings?.plan === 'trial' ? 'trial' : VisionService.month();
@@ -105,7 +105,7 @@ export class VisionService {
 
   /** Describes a catalog photo once, when it is saved, so customer photos can be matched with text. Does not use the customer image allowance. */
   async describeProduct(image: Buffer, mimeType: string): Promise<string | null> {
-    const platformKey = this.config.get<string>('VISION_API_KEY');
+    const platformKey = this.platformKey();
     const provider = this.platformProvider();
     if (!platformKey || !provider || !MIME_TYPES.includes(mimeType) || image.length === 0 || image.length > MAX_BYTES) return null;
     try { return await this.call(provider, platformKey, this.config.get<string>('VISION_MODEL'), image, mimeType, PRODUCT_PROMPT); }
@@ -121,7 +121,7 @@ export class VisionService {
     const used = usage.rows[0]?.platform_count ?? 0;
     const limit = imageAllowance(settings?.plan, settings?.monthly_limit);
     const plan: VisionPlan = settings?.plan && settings.plan in VISION_PLANS ? (settings.plan as VisionPlan) : 'none';
-    const platformReady = Boolean(this.config.get<string>('VISION_API_KEY') && this.platformProvider());
+    const platformReady = Boolean(this.platformKey() && this.platformProvider());
     return {
       company_id: companyId,
       month: period,
@@ -183,8 +183,13 @@ export class VisionService {
     return this.status(companyId);
   }
 
+  /** Platform key: VISION_API_KEY, or the Anthropic key already present in the environment. */
+  private platformKey(): string | undefined {
+    return this.config.get<string>('VISION_API_KEY') || this.config.get<string>('ANTHROPIC_API_KEY') || undefined;
+  }
+
   private platformProvider(): VisionProvider | null {
-    const value = (this.config.get<string>('VISION_PROVIDER') || '').toLowerCase();
+    const value = (this.config.get<string>('VISION_PROVIDER') || (this.config.get<string>('ANTHROPIC_API_KEY') ? 'anthropic' : '')).toLowerCase();
     return PROVIDERS.includes(value as VisionProvider) ? (value as VisionProvider) : null;
   }
 
