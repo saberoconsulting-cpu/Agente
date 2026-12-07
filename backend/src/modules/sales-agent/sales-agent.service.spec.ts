@@ -2,6 +2,14 @@
 import { SalesAgentService } from './sales-agent.service';
 
 describe('SalesAgentService conversation context', () => {
+  it('keeps the fixed instructions before the per-message blocks so the provider can cache the prefix', async () => {
+    const { service, ai } = setup(true, 'services');
+    await service.respondToMessage({ companyId: 'otra-empresa', message: 'Hola' });
+    const prompt: string = ai.complete.mock.calls[0][0].messages[0].content;
+    expect(prompt.indexOf('Objetivo: atender prospectos')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('Objetivo: atender prospectos')).toBeLessThan(prompt.indexOf('Conocimiento recuperado desde documentos autorizados'));
+    expect(prompt.indexOf('Conocimiento recuperado desde documentos autorizados')).toBeLessThan(prompt.indexOf('Memoria comercial de esta conversacion'));
+  });
   it.each([[false, 'products'], [false, 'services'], [true, 'services']])('keeps Sabero instructions out of another company (agenda=%s, mode=%s)', async (enabled, mode) => {
     const { service, ai } = setup(enabled as boolean, mode as string);
     await service.respondToMessage({ companyId: 'otra-empresa', message: 'Hola' });
@@ -92,5 +100,17 @@ describe('SalesAgentService conversation context', () => {
     await service.respondToMessage({ companyId: 'empresa-a', leadId: 'lead-a', message: 'Mi correo es cliente@negocio.pe' });
     const update = db.query.mock.calls.find(([sql]) => sql.includes('update leads'));
     expect(update?.[1]).toEqual(['empresa-a', 'lead-a', JSON.stringify({ email: 'cliente@negocio.pe' })]);
+  });
+});
+
+describe('prompt cost controls', () => {
+  it('sends only the recent exchange, each message capped', () => {
+    const { trimHistory } = require('./sales-agent.service');
+    const items = Array.from({ length: 40 }, (_, i) => ({ textBody: `m${i} ` + 'x'.repeat(2000) }));
+    const kept = trimHistory(items);
+    expect(kept.length).toBeLessThanOrEqual(7);
+    expect(kept[kept.length - 1].textBody.startsWith('m39')).toBe(true);
+    expect(kept.every((item: any) => item.textBody.length <= 600)).toBe(true);
+    expect(trimHistory([{ textBody: 'hola' }])).toEqual([{ textBody: 'hola' }]);
   });
 });
