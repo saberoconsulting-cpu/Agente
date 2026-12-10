@@ -89,3 +89,11 @@
 .workspace .previewLabel { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #667781; }
 .workspace .templatePreview { margin: 0; padding: 8px 10px; background: #d9fdd3; border-radius: 8px 0 8px 8px; color: #111b21; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 1px 1px rgba(11, 20, 26, .14); }
 .contactActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 8px; }
+
+/* Chat uses the freed top row: back arrow and refresh now live in the chat header. */
+.workspace .chat { min-height: 620px; height: calc(100dvh - 130px); max-height: none; }
+.workspace .chatHeader { padding: 12px 16px; }
+.workspace .chatHeader > div { flex: 1; min-width: 0; }
+.workspace .chatBack, .workspace .chatRefresh { display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 50%; color: #fff; background: transparent; cursor: pointer; }
+.workspace .chatBack:hover, .workspace .chatRefresh:hover { background: rgba(255, 255, 255, .16); }
+@media (max-width: 760px) { .workspace .chat { height: calc(100dvh - 110px); min-height: 560px; } }
