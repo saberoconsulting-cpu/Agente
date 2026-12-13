@@ -65,6 +65,16 @@ describe('inbound messages are queued, not processed in the webhook', () => {
 });
 
 describe('automatic reply happens at most once', () => {
+  it('sends configured videos in order on the incoming line only once', async () => {
+    const { service, agent, send } = build();
+    send.mockResolvedValue({ provider_message_id: 'text' });
+    const deliver = jest.spyOn(service as any, 'deliver').mockResolvedValue({ provider_message_id: 'media' });
+    const videos = ['a', 'b'].map(title => ({ title, url: 'https://example.org/' + title + '.mp4' }));
+    agent.respondToMessage.mockResolvedValue({ answer: 'Hola', videos });
+    await service.receiveQueuedMessage('tenant-1', 'ev1', message('wamid.1'));
+    await service.receiveQueuedMessage('tenant-1', 'ev2', message('wamid.1'));
+    expect(deliver.mock.calls).toEqual(videos.map(v => ['51900000000', { type: 'video', video: { link: v.url, caption: v.title } }, '[Video] ' + v.title, 'tenant-1', { sender: 'ai' }, 'PH1']));
+  });
   it('answers the first delivery and ignores the duplicate (retry or redelivery)', async () => {
     const { service, agent, send } = build();
     await service.receiveQueuedMessage('tenant-1', 'ev1', message('wamid.1'));
@@ -133,5 +143,75 @@ describe('phone-sent and history events never reach the AI', () => {
     await handler.handle({ companyId: 't', connections: [], field: 'messages', time: 1, value, inboundEventId: 'ev9' });
     expect(service.receiveQueuedMessage).toHaveBeenCalledWith('t', 'ev9', expect.objectContaining({ id: 'wamid.1', phoneNumberId: 'PH1', contactName: 'Ana' }));
     expect(service.applyReceipts).toHaveBeenCalledWith('t', value.statuses);
+  });
+});
+
+describe('WhatsApp voice messages', () => {
+  const audio={ id:'wamid.voice', from:'51900000000', type:'audio', audio:{id:'audio1',mime_type:'audio/ogg'}, phoneNumberId:'PH1' };
+  function setup() {
+    const fixture=build();
+    const transcribe=jest.fn().mockImplementation(async (_company,_message,_direction,load)=>{
+      await load();
+      return 'Quiero dos dormitorios';
+    });
+    const download=jest.spyOn(fixture.service,'downloadMedia').mockResolvedValue(Buffer.from('ogg'));
+    const control={get:jest.fn().mockResolvedValue({mode:'auto',version:'v1'}),
+      sendIfAutomatic:jest.fn().mockImplementation((_company,_chat,_version,send)=>send())};
+    Object.assign(fixture.service,{voice:{ transcribe, allowManual:jest.fn() },control});
+    return {...fixture,transcribe,download,control};
+  }
+
+  it('routes signed audio to the existing chat and responds by text once', async()=>{
+    const {service,agent,download,send,transcribe}=setup();
+    const handler=new InboundMessageHandler({get:()=>service} as any);
+    const queue={enqueue:jest.fn().mockResolvedValue(1)};
+    const events=new WhatsappEventsService(queue as any,{} as any,{} as any,[handler]);
+    Object.assign(service,{whatsappEvents:events});
+    const body=inbound(audio.id,{messages:[audio]});
+    const {raw,sig}=signed(body);
+    await service.receiveWebhook(body,raw,sig);
+    const value=queue.enqueue.mock.calls[0][0][0].payload.value;
+    for(let i=0;i<2;i++)await handler.handle({companyId:'tenant-1',connections:[],field:'messages',time:1,value});
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith('tenant-1','audio1','PH1',16777216);
+    expect(agent.respondToMessage).toHaveBeenCalledWith(expect.objectContaining({companyId:'tenant-1',conversationId:'c1',message:'Quiero dos dormitorios'}));
+    expect(send).toHaveBeenCalledWith(audio.from,'respuesta','tenant-1','PH1');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for writing on failure or quota and still answers subsequent text',async()=>{
+    const {service,agent,transcribe,send}=setup();
+    transcribe.mockResolvedValueOnce('').mockRejectedValueOnce(new Error('offline'));
+    for(const id of ['a','b'])await service.receiveQueuedMessage('tenant-1','event',{...audio,id});
+    expect(agent.respondToMessage).not.toHaveBeenCalled();
+    expect(send.mock.calls.every(call=>String(call[1]).includes('por escrito'))).toBe(true);
+    await service.receiveQueuedMessage('tenant-1','event',message('text'));
+    expect(agent.respondToMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('transcribes during human takeover, skips stale events and resumes only on a new message',async()=>{
+    const {service,transcribe,control,send}=setup();
+    control.get.mockResolvedValueOnce({mode:'human'}).mockResolvedValue({mode:'auto',changed_at:20000,version:'v3'});
+    await service.receiveQueuedMessage('tenant-1','e',audio);
+    await service.receiveQueuedMessage('tenant-1','e',{...audio,id:'late',timestamp:'15'});
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    await service.receiveQueuedMessage('tenant-1','e',{...audio,id:'new',timestamp:'25'});
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends only audio metadata, never a caption, and never responds to a manual transcription job',async()=>{
+    const {service,transcribe,agent}=setup();
+    const deliver=jest.spyOn(service as any,'deliver').mockResolvedValue({provider_message_id:'sent'});
+    const media={id:'m',filename:'voz.ogg',mime_type:'audio/ogg'};
+    await service.sendOperator('tenant-1',audio.from,{media},'Ana');
+    expect(deliver.mock.calls[0][1]).toEqual({type:'audio',audio:{id:'m',voice:true}});
+    await expect(service.sendOperator('tenant-1',audio.from,{media,text:'extra'},'Ana')).rejects.toThrow();
+    const handler=new InboundMessageHandler({get:()=>service} as any);
+    for(const companyId of ['other','tenant-1'])await handler.handle({companyId,connections:[],field:'messages',time:1,
+      sentVoice:{company:'tenant-1',message:'sent',media:'m'},value:{metadata:{phone_number_id:'PH1'}}});
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(transcribe).toHaveBeenCalledWith('tenant-1','sent','outbound',expect.any(Function));
+    expect(agent.respondToMessage).not.toHaveBeenCalled();
   });
 });

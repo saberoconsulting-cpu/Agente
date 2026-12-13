@@ -29,6 +29,7 @@ export function PlanSelect({ value, onChange }: { value: string; onChange: (id: 
                 <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-sabero-navy">
                   <span className="flex items-center gap-1.5"><Users aria-hidden="true" className="h-3.5 w-3.5 text-sabero-electric" />{plan.contactsShort}</span>
                   <span className="flex items-center gap-1.5"><ImageIcon aria-hidden="true" className="h-3.5 w-3.5 text-sabero-electric" />{plan.imagesShort}</span>
+                  {plan.audios && <span>{plan.audios} audios transcritos</span>}
                   <span className="flex items-center gap-1.5"><LifeBuoy aria-hidden="true" className="h-3.5 w-3.5 text-sabero-crimson" />{plan.support.title}</span>
                 </span>
               </span>

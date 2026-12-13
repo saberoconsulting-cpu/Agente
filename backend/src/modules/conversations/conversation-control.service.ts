@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 
-export type Attention = { mode: 'auto' | 'human'; assignee_id?: string; version?: string };
+export type Attention = { mode: 'auto' | 'human'; assignee_id?: string; version?: string; changed_at?: number };
 @Injectable()
 export class ConversationControlService {
   constructor(private readonly db: DatabaseService, private readonly audit: AuditService) {}
@@ -16,7 +16,7 @@ export class ConversationControlService {
     return this.db.conversationLock(companyId, conversationId, async () => {
       const previous = await this.get(companyId, conversationId);
       if (previous.mode === 'human' && previous.assignee_id !== actorId) throw new ConflictException('Otro asesor está atendiendo esta conversación.');
-      const attention: Attention = { mode, ...(mode === 'human' ? { assignee_id: actorId } : {}), version: randomUUID() };
+      const attention: Attention = { mode, ...(mode === 'human' ? { assignee_id: actorId } : {}), version: randomUUID(), changed_at: Date.now() };
       await this.db.query("update conversations set state=jsonb_set(coalesce(state,'{}'::jsonb),'{attention}',$3::jsonb),updated_at=now() where company_id=$1 and id=$2", [companyId, conversationId, JSON.stringify(attention)]);
       await this.audit.record({ companyId, actorId, actorType: 'admin_user', action: `conversation.${mode === 'human' ? 'taken' : 'returned_to_ai'}`, resourceType: 'conversation', resourceId: conversationId });
       return attention;

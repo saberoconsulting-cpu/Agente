@@ -29,9 +29,10 @@ import { WhatsappTemplatesController } from './whatsapp-templates.controller';
 import { WhatsappTemplatesService } from './whatsapp-templates.service';
 import { SalesAgentModule } from '../sales-agent/sales-agent.module';
 import { ConversationControlModule } from '../conversations/conversation-control.module';
+import { AgentVideosModule } from '../agent-settings/agent-videos.module';
 
 @Module({
-  imports: [PlansModule, AiProvidersModule, SalesAgentModule, ConversationControlModule],
+  imports: [PlansModule, AiProvidersModule, SalesAgentModule, ConversationControlModule, AgentVideosModule],
   controllers: [WhatsappController, WhatsappConnectionsController, WhatsappTemplatesController],
   providers: [WhatsappService, WhatsappConnectionsService, MetaGraphClient, WhatsappRecoveryService, WhatsappHealthService, WhatsappCoexistenceService, WhatsappFeatureFlags, RecoveryTickets, WhatsappMigrationService,
     WhatsappEventQueue, WhatsappReplyGuard, WhatsappEventsService, WhatsappAccountStateRepository, MirroredMessageWriter, AccountStateRecorder, ...EVENT_HANDLERS,

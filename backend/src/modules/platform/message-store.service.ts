@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/database.service';
 import { PlatformService } from './platform.service';
 import { MessageMutations, NewMessage, PlatformMessageMutations, PostgresMessageMutations } from './message-mutations';
 
-export type MessagePresentation = { sender: 'ai' | 'human' | 'contact' | 'system'; sender_name?: string; attachment?: { id: string; kind: string; filename?: string; mime_type?: string } };
+export type MessagePresentation = { sender: 'ai' | 'human' | 'contact' | 'system'; sender_name?: string; attachment?: { id: string; kind: string; filename?: string; mime_type?: string; created_at?: string | Date } };
 export interface StoredMessage {
   deliveryStatus?: 'sent' | 'delivered' | 'read' | 'failed';
   deliveryStatusAt?: Date | string;
@@ -140,12 +140,12 @@ export class MessageStore {
   async attachment(companyId: string, conversationId: string, messageId: string) {
     this.platform.assertCompany(companyId);
     if (this.mongo) return (await this.platform.request<{attachment: MessagePresentation['attachment'] | null}>('GET',`/v1/message-attachment?${new URLSearchParams({conversationId,messageId})}`)).attachment;
-    const result=await this.db.query('select raw_payload from messages where company_id=$1 and conversation_id=$2 and id=$3',[companyId,conversationId,messageId]);
+    const result=await this.db.query('select raw_payload,created_at from messages where company_id=$1 and conversation_id=$2 and id=$3',[companyId,conversationId,messageId]);
     const raw=result.rows[0]?.raw_payload;
     const known=raw?._sabero?.attachment;
-    if(known)return known as NonNullable<MessagePresentation['attachment']>;
+    if(known)return {...known,created_at:result.rows[0].created_at} as NonNullable<MessagePresentation['attachment']>;
     const original=raw?.provider||raw;
-    for(const kind of ['document','image','audio','video'])if(original?.[kind]?.id)return {id:original[kind].id,kind,filename:original[kind].filename,mime_type:original[kind].mime_type};
+    for(const kind of ['document','image','audio','video'])if(original?.[kind]?.id)return {id:original[kind].id,kind,filename:original[kind].filename,mime_type:original[kind].mime_type,created_at:result.rows[0].created_at};
     return null;
   }
 }

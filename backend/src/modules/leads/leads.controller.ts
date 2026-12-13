@@ -24,6 +24,7 @@ export class LeadsController {
   upload(@TenantId() companyId:string,@Param('id',ParseUUIDPipe) id:string,@CurrentUser() user:AuthTokenPayload,@UploadedFile() file:{buffer:Buffer;originalname:string;mimetype:string}){return this.workspace.upload(companyId,id,user,file);}
   @Get(':id/attachments/:messageId') async download(@TenantId() companyId:string,@Param('id',ParseUUIDPipe) id:string,@Param('messageId',ParseUUIDPipe) messageId:string,@Query('conversation_id') conversationId:string,@Res() response:Response){
     const file=await this.workspace.download(companyId,id,conversationId,messageId);
+    response.setHeader('Cache-Control','private, no-store');
     response.setHeader('Content-Type','application/octet-stream');response.setHeader('X-Content-Type-Options','nosniff');response.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);response.send(file.buffer);
   }
   @Post(':id/notes') @Roles('owner','admin') note(@TenantId() companyId:string,@Param('id',ParseUUIDPipe) id:string,@CurrentUser() user:AuthTokenPayload,@Body() body:{content:string;next_action?:string}){return this.workspace.note(companyId,id,user,body.content,body.next_action);}

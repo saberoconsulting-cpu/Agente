@@ -24,6 +24,11 @@ export class InboundMessageHandler implements WhatsappEventHandler {
 
   async handle(ctx: WhatsappEventContext) {
     const value = ctx.value as { metadata?: { phone_number_id?: string }; contacts?: { wa_id: string; profile?: { name?: string } }[]; messages?: any[]; statuses?: unknown[] };
+    if (ctx.sentVoice) {
+      if (ctx.sentVoice.company === ctx.companyId)
+        await this.service.rememberVoice(ctx.companyId, ctx.sentVoice.message, ctx.sentVoice.media, value.metadata?.phone_number_id);
+      return;
+    }
     if (Array.isArray(value.statuses) && value.statuses.length) await this.service.applyReceipts(ctx.companyId, value.statuses);
     for (const raw of Array.isArray(value.messages) ? value.messages : []) {
       if (!raw?.id || !raw?.from) continue;

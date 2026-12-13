@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import { WhatsappService } from './whatsapp.service';
+import axios from 'axios';
 
 describe('WhatsappService connection resolution', () => {
   function createService(connection?: any) {
@@ -121,6 +122,43 @@ describe('WhatsappService connection resolution', () => {
     });
   });
 
+  it('uploads MP4 and sends it as a manual WhatsApp video', async () => {
+    const { service } = createService();
+    jest.spyOn(service as any, 'resolveSendCredentials').mockResolvedValue({ token: 'token', phoneNumberId: 'phone' });
+    const upload = jest.spyOn(axios, 'post').mockResolvedValue({ data: { id: 'video-media-id' } } as any);
+    const deliver = jest.spyOn(service as any, 'deliver').mockResolvedValue({ provider_message_id: 'sent' });
+    try {
+      const mediaId = await service.uploadMedia('sabero', {
+        buffer: Buffer.from('video'),
+        originalname: 'tour.mp4',
+        mimetype: 'video/mp4',
+      });
+      await service.sendOperator('sabero', '51900000000', {
+        text: 'Mira el recorrido',
+        media: { id: mediaId, filename: 'tour.mp4', mime_type: 'video/mp4' },
+      }, 'Ana');
+      expect(deliver).toHaveBeenCalledWith('51900000000',
+        { type: 'video', video: { id: 'video-media-id', caption: 'Mira el recorrido' } },
+        'Mira el recorrido', 'sabero',
+        { sender: 'human', sender_name: 'Ana', attachment: {
+          id: 'video-media-id', kind: 'video', filename: 'tour.mp4', mime_type: 'video/mp4',
+        } });
+    } finally {
+      upload.mockRestore();
+    }
+  });
+
+  it('sends a previously configured public MP4 link manually', async () => {
+    const { service } = createService();
+    const deliver = jest.spyOn(service as any, 'deliver').mockResolvedValue({ provider_message_id: 'sent' });
+    await service.sendOperator('sabero', '51900000000', {
+      videoLink: { url: 'https://example.org/tour.mp4', title: 'Tour anterior' },
+    }, 'Ana');
+    expect(deliver).toHaveBeenCalledWith('51900000000',
+      { type: 'video', video: { link: 'https://example.org/tour.mp4', caption: 'Tour anterior' } },
+      'Tour anterior', 'sabero', { sender: 'human', sender_name: 'Ana' });
+  });
+
   it('routes a received message to the agent and sends its answer', async () => {
     const { service } = createService();
     const agent = { respondToMessage: jest.fn().mockResolvedValue({ answer: 'Hola desde SABERO' }) };
@@ -133,6 +171,29 @@ describe('WhatsappService connection resolution', () => {
     expect(agent.respondToMessage).toHaveBeenCalledWith({ companyId: 'sabero', message: 'Hola',
       conversationId: 'conversation-1', leadId: 'lead-1', inboundMessageId: 'inbound-1' });
     expect(send).toHaveBeenCalledWith('51900000000', 'Hola desde SABERO', 'sabero', 'global-phone');
+  });
+
+  it('uploads a private library video to WhatsApp before an automatic send', async () => {
+    const { service } = createService();
+    const video = {
+      id: 'video-a', title: 'Recorrido', description: 'Sala y cocina', when: 'Cuando lo pidan',
+      storage_key: 'sabero/agent-videos/00000000-0000-4000-8000-000000000001.mp4',
+    };
+    (service as any).salesAgent = { respondToMessage: jest.fn().mockResolvedValue({ answer: 'Aquí está.', videos: [video] }) };
+    (service as any).agentVideoStorage = { read: jest.fn().mockResolvedValue(Buffer.from('video')) };
+    jest.spyOn(service as any, 'sendText').mockResolvedValue({ provider_message_id: 'text-sent' });
+    const upload = jest.spyOn(service, 'uploadMedia').mockResolvedValue('provider-media-a');
+    const deliver = jest.spyOn(service as any, 'deliver').mockResolvedValue({ provider_message_id: 'sent' });
+
+    await (service as any).processInboundMessage(
+      { id: 'inbound-video', phoneNumberId: 'global-phone', from: '51900000000', text: { body: 'Muéstrame el recorrido' } },
+      { conversationId: 'conversation-video', leadId: 'lead-video' },
+    );
+
+    expect(upload).toHaveBeenCalledWith('sabero', expect.objectContaining({ mimetype: 'video/mp4' }));
+    expect(deliver).toHaveBeenCalledWith('51900000000',
+      { type: 'video', video: { id: 'provider-media-a', caption: 'Recorrido' } },
+      '[Video] Recorrido', 'sabero', { sender: 'ai' }, 'global-phone');
   });
 
   it('does not generate another answer for a duplicate webhook message', async () => {

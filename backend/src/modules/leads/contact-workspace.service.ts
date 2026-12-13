@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DatabaseService } from '../database/database.service';
@@ -13,15 +13,18 @@ import { GoogleCalendarService } from '../integrations/google/google-calendar.se
 import { FollowupsService } from '../followups/followups.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthTokenPayload } from '../auth/token';
+import { AgentVideosService } from '../agent-settings/agent-videos.service';
+import { Video } from '../sales-agent/videos';
 
-export type OperatorInput = { request_id: string; text?: string; media_id?: string; template_name?: string; language?: string; parameters?: string[] };
+export type OperatorInput = { request_id: string; text?: string; media_id?: string; video_id?: string; template_name?: string; language?: string; parameters?: string[] };
 @Injectable()
 export class ContactWorkspaceService {
   constructor(private readonly db: DatabaseService, private readonly messages: MessageStore,
     private readonly control: ConversationControlService, private readonly whatsapp: WhatsappService,
     private readonly opportunities: OpportunitiesService, private readonly pipeline: SalesPipelineService,
     private readonly calendar: CalendarService, private readonly google: GoogleCalendarService,
-    private readonly followups: FollowupsService, private readonly audit: AuditService, private readonly config: ConfigService) {}
+    private readonly followups: FollowupsService, private readonly audit: AuditService, private readonly config: ConfigService,
+    @Optional() private readonly agentVideos?: AgentVideosService) {}
 
   templates(companyId:string){return this.whatsapp.approvedTemplates(companyId);}
 
@@ -103,9 +106,17 @@ export class ContactWorkspaceService {
     if(input.text!==undefined&&(typeof input.text!=='string'||input.text.length>4096))throw new BadRequestException('El mensaje supera 4096 caracteres.');
     if(input.parameters!==undefined&&(!Array.isArray(input.parameters)||input.parameters.length>30||input.parameters.some(value=>typeof value!=='string'||value.length>1000)))throw new BadRequestException('Parámetros de plantilla no válidos.');
     if(input.template_name&&(!/^[a-z0-9_]{1,512}$/.test(input.template_name)||typeof input.language!=='string'||!/^[a-zA-Z_]{2,10}$/.test(input.language)))throw new BadRequestException('Plantilla no válida.');
+    if(input.video_id && (!/^[a-z0-9-]{1,80}$/i.test(input.video_id) || input.media_id || input.template_name)) throw new BadRequestException('Video no válido.');
+    if(input.media_id && input.template_name) throw new BadRequestException('Envía el archivo por separado.');
     if(input.media_id&&!/^[a-f0-9-]{36}$/i.test(input.media_id))throw new BadRequestException('Archivo no válido.');
+    if(input.video_id && input.text !== undefined && input.text.length > 1024) throw new BadRequestException('El texto junto al video admite hasta 1024 caracteres.');
     const lead=await this.lead(companyId,leadId);
     const conversation=await this.conversation(companyId,leadId);
+    let savedVideo: Video | undefined;
+    if (input.video_id) {
+      if (!this.agentVideos) throw new ServiceUnavailableException('La biblioteca de videos no está disponible.');
+      savedVideo = await this.agentVideos.byId(companyId, input.video_id);
+    }
     return this.db.conversationLock(companyId,conversation.id,async()=>{
       const attention=await this.control.get(companyId,conversation.id);
       if(attention.mode!=='human'||attention.assignee_id!==user.sub)throw new ConflictException('Toma la conversación antes de responder.');
@@ -114,13 +125,13 @@ export class ContactWorkspaceService {
       const summaries=await this.messages.summary(companyId,[conversation.id],'inbound');
       const last=summaries.length?Math.max(...summaries.map(row=>new Date(row.lastMessageAt).getTime())):0;
       if(!input.template_name&&(!last||Date.now()-last>=86400000))throw new BadRequestException('Fuera de la ventana de 24 horas. Elige una plantilla aprobada.');
-      let media;
+      let media: { id: string; filename: string; mime_type: string } | undefined;
       if(input.media_id){
         const result=await this.db.query('select provider_media_id,filename,mime_type from contact_media where company_id=$1 and lead_id=$2 and id=$3',[companyId,leadId,input.media_id]);
         if(!result.rowCount)throw new NotFoundException('Archivo no encontrado');
         media={id:result.rows[0].provider_media_id,filename:result.rows[0].filename,mime_type:result.rows[0].mime_type};
       }
-      const hash=createHash('sha256').update(JSON.stringify({text:input.text||'',media_id:input.media_id||'',template_name:input.template_name||'',language:input.language||'',parameters:input.parameters||[]})).digest('hex');
+      const hash=createHash('sha256').update(JSON.stringify({text:input.text||'',media_id:input.media_id||'',video_id:input.video_id||'',template_name:input.template_name||'',language:input.language||'',parameters:input.parameters||[]})).digest('hex');
       const claim=await this.db.query(`insert into contact_outbound_requests(id,company_id,lead_id,actor_id,payload_hash) values($1,$2,$3,$4,$5) on conflict(id) do nothing returning id`,[input.request_id,companyId,leadId,user.sub,hash]);
       if(!claim.rowCount){
         const existing=await this.db.query('select status,payload_hash,provider_message_id from contact_outbound_requests where id=$1 and company_id=$2 and lead_id=$3 and actor_id=$4',[input.request_id,companyId,leadId,user.sub]);
@@ -129,7 +140,29 @@ export class ContactWorkspaceService {
         throw new ConflictException('El envío anterior aún no está confirmado. Revisa el historial antes de repetirlo.');
       }
       try{
-        const result=await this.whatsapp.sendOperator(companyId,lead.whatsapp_number,{...input,media},user.email);
+        let videoLink: { url: string; title: string } | undefined;
+        if (savedVideo) {
+          const prepared = await this.agentVideos!.readForSend(companyId, savedVideo);
+          if (prepared.buffer) {
+            const safeTitle = savedVideo.title.replace(/[\r\n\x00-\x1f]/g, '').slice(0, 70) || 'video';
+            const providerId = await this.whatsapp.uploadMedia(companyId, {
+              buffer: prepared.buffer,
+              originalname: `${safeTitle}.mp4`,
+              mimetype: 'video/mp4',
+            });
+            media = { id: providerId, filename: `${safeTitle}.mp4`, mime_type: 'video/mp4' };
+          } else if (prepared.url) {
+            videoLink = { url: prepared.url, title: savedVideo.title };
+          }
+        }
+        const result=await this.whatsapp.sendOperator(companyId,lead.whatsapp_number,{
+          text: input.text || (savedVideo ? savedVideo.title : undefined),
+          template_name: input.template_name,
+          language: input.language,
+          parameters: input.parameters,
+          media,
+          videoLink,
+        },user.email);
         await this.db.query("update contact_outbound_requests set status='sent',provider_message_id=$2 where id=$1",[input.request_id,result.provider_message_id]);
         await this.audit.record({companyId,actorType:'admin_user',actorId:user.sub,action:'contact.message_sent',resourceType:'lead',resourceId:leadId,metadata:{provider_message_id:result.provider_message_id}});
         return result;
@@ -144,6 +177,7 @@ export class ContactWorkspaceService {
     const conversation=await this.conversation(companyId,leadId);
     const attention=await this.control.get(companyId,conversation.id);
     if(attention.mode!=='human'||attention.assignee_id!==user.sub)throw new ConflictException('Toma la conversación para adjuntar archivos.');
+    if(file.mimetype.startsWith('audio/')) file=await this.whatsapp.recordVoice(companyId,file);
     const providerId=await this.whatsapp.uploadMedia(companyId,file);
     const filename=file.originalname.replace(/[\r\n\x00-\x1f]/g,'').slice(0,200)||'Archivo';
     return (await this.db.query('insert into contact_media(company_id,lead_id,provider_media_id,filename,mime_type) values($1,$2,$3,$4,$5) returning id,filename,mime_type',[companyId,leadId,providerId,filename,file.mimetype])).rows[0];
@@ -153,6 +187,8 @@ export class ContactWorkspaceService {
     // Message ID is looked up in tenant storage; arbitrary provider media IDs are never accepted.
     const attachment=await this.messages.attachment(companyId,conversationId,messageId);
     if(!attachment)throw new NotFoundException('Archivo no encontrado');
+    if(attachment.kind==='audio' && !(new Date(attachment.created_at??0).getTime()+86400000>Date.now()))
+      throw new NotFoundException('La reproducción del audio venció.');
     const buffer=await this.whatsapp.downloadMedia(companyId,attachment.id);
     return {buffer,filename:attachment.filename||'Archivo',mime_type:attachment.mime_type||'application/octet-stream'};
   }

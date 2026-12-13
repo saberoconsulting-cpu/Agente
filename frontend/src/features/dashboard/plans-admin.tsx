@@ -16,7 +16,7 @@ function PlanEditor({ initial, onSaved }: { initial: PlanRow; onSaved: () => voi
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const trial = initial.id === 'trial';
   const set = (key: keyof Draft) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setMessage(null); setDraft(current => ({ ...current, [key]: event.target.value })); };
-  const flag = (key: 'highlight' | 'active') => (event: React.ChangeEvent<HTMLInputElement>) => { setMessage(null); setDraft(current => ({ ...current, [key]: event.target.checked })); };
+  const flag = (key: 'highlight' | 'active' | 'audio_enabled' | 'audio_manual') => (event: React.ChangeEvent<HTMLInputElement>) => { setMessage(null); setDraft(current => ({ ...current, [key]: event.target.checked })); };
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -46,6 +46,11 @@ function PlanEditor({ initial, onSaved }: { initial: PlanRow; onSaved: () => voi
         <label className="text-sm font-semibold text-slate-700">Imágenes al mes<input required inputMode="numeric" value={draft.images} onChange={set('images')} className={field} /></label>
         <label className="text-sm font-semibold text-slate-700">Contactos al mes<input required inputMode="numeric" value={draft.contacts} onChange={set('contacts')} className={field} /></label>
         <label className="text-sm font-semibold text-slate-700">Fotos de catálogo<input required inputMode="numeric" value={draft.catalog_photos} onChange={set('catalog_photos')} className={field} /></label>
+        <label>Audios por periodo<input type="number" min={0} max={100000} required className={field} value={draft.audio_count} onChange={set('audio_count')}/></label>
+        <label>Minutos por periodo (0 sin tope)<input type="number" min={0} max={1000000} required className={field} value={draft.audio_minutes} onChange={set('audio_minutes')}/></label>
+        <label>Segundos por transcripción (0 usa 300)<input type="number" min={0} max={300} required className={field} value={draft.audio_seconds} onChange={set('audio_seconds')}/></label>
+        <label><input type="checkbox" checked={draft.audio_enabled} onChange={flag('audio_enabled')}/> Transcripción de audios</label>
+        <label><input type="checkbox" checked={draft.audio_manual} onChange={flag('audio_manual')}/> Envío manual de audios</label>
         <label className="text-sm font-semibold text-slate-700 sm:col-span-2 lg:col-span-3">Frase corta<input maxLength={100} value={draft.tagline} onChange={set('tagline')} className={field} /></label>
         <label className="text-sm font-semibold text-slate-700 sm:col-span-2 lg:col-span-4">Descripción<textarea maxLength={300} rows={2} value={draft.description} onChange={set('description')} className={field} /></label>
         <label className="text-sm font-semibold text-slate-700 sm:col-span-1 lg:col-span-2">Soporte (título)<input maxLength={80} value={draft.support_title} onChange={set('support_title')} className={field} /></label>
@@ -75,8 +80,39 @@ export function PlansAdmin() {
         <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">Cambia precio, límites y textos de cada plan. Al guardar, se actualizan la página de planes, el registro, el pago con Izipay y los límites de las empresas. Los pagos ya hechos no cambian. Un plan oculto deja de venderse, pero quienes ya lo tienen lo conservan.</p>
       </div>
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800">{error}</p>}
+      <VoiceMetrics/>
       {plans === null && <p className="text-sm text-slate-600">Cargando planes…</p>}
       {plans?.map(plan => <PlanEditor key={`${plan.id}-${plan.updated_at ?? ''}`} initial={plan} onSaved={() => void load()} />)}
     </div>
   );
+}
+
+type Metrics = {
+  pending:number;
+  runtime:null|{active:number;waiting:number;ram_mb:number;cpu_seconds:number;uptime_seconds:number;errors:number};
+  rows:{plan:string;company_id:string|null;total:number;minutes:string;avg_ms:string|null;errors:number;cost:number|null}[];
+};
+
+function VoiceMetrics(){
+  const [metrics,setMetrics]=useState<Metrics>();
+  const [error,setError]=useState(false);
+  const refresh=useCallback(async()=>{
+    try{setMetrics(await apiRequest<Metrics>('/plan-usage/voice-metrics'));setError(false);}
+    catch{setError(true);}
+  },[]);
+  useEffect(()=>{void refresh();},[refresh]);
+  const live=metrics?.runtime;
+  return <section className="min-w-0 rounded-2xl bg-white p-5 text-sm text-slate-700 shadow-sm">
+    <div className="flex justify-between"><h3 className="font-bold">Audio · mes actual (UTC)</h3><button type="button" onClick={refresh}>Actualizar</button></div>
+    {error && <p role="alert">No se pudo actualizar el consumo.</p>}
+    {metrics && <>
+      <p className="my-3">{metrics.pending} pendientes en WhatsApp · {live?`${live.active} solicitudes activas · ${live.waiting} en espera · ${live.ram_mb} MB RAM · ${live.cpu_seconds} s CPU · ${live.errors} errores del servicio desde el inicio`:'Servicio de audio sin conexión'}</p>
+      <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>{['Empresa','Plan','Audios','Minutos','Promedio (ms)','Errores','Costo estimado USD'].map(label=><th className="p-2" key={label}>{label}</th>)}</tr></thead>
+      <tbody>{metrics.rows.map(row=><tr key={JSON.stringify([row.plan,row.company_id])} className={row.company_id?'border-t':'bg-slate-100 font-bold'}>
+        {[row.company_id??'Total del plan',row.plan,row.total,row.minutes,row.avg_ms??'—',row.errors,row.cost===null?'Sin tarifa':row.cost.toFixed(4)].map((value,i)=><td key={i} className="p-2">{value}</td>)}
+      </tr>)}</tbody></table></div>
+      {!metrics.rows.length&&<p>Aún no hay actividad de audio este mes.</p>}
+      <small>Estimación por tiempo de procesamiento. No se factura a las empresas.</small>
+    </>}
+  </section>;
 }

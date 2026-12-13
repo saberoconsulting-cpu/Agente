@@ -21,6 +21,7 @@ import { useActionConfirmation } from '@/components/action-confirmation';
 import { PlanSubscription } from './plan-subscription';
 import { Catalog } from '@/features/catalog/catalog';
 import { MyPlan, PlanCountdown, type PlanInfo, type PlanUsage } from '@/features/dashboard/my-plan';
+import { MobileNotifications } from './mobile-notifications';
 
 const views = [
   ['companies', 'Empresas · SABERO', Building2],
@@ -63,6 +64,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
   const [files, setFiles] = useState<DriveFile[]>([]);
   const [users, setUsers] = useState<SessionUser[]>([]);
   const [log, setLog] = useState<string[]>([]);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [followupDrafts, setFollowupDrafts] = useState<OpportunityFollowupDraft[]>([]);
   const [focusedOpportunity, setFocusedOpportunity] = useState<string | null>(null);
@@ -75,6 +77,8 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
 
   const pushLog = useCallback((message: string) => {
     setLog((items) => [`${new Date().toLocaleTimeString()}  ${message}`, ...items].slice(0, 12));
+    if (/guardad|actualizad|configurad|agregad|cread|autorizad|activad|conectad/i.test(message)
+      && !/no se pudo|error|pendiente|todav[ií]a no/i.test(message)) setSavedNotice(message);
   }, []);
 
   const loadSummary = useCallback(async () => {
@@ -128,7 +132,12 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
 
   useEffect(() => { if (user) void loadPlan(); }, [user, loadPlan]);
   useEffect(() => {
-    if (user && !trialExpired) void apiRequest<PlanUsage>('/plan-usage').then(setPlanUsage).catch(() => undefined);
+    if (!user || trialExpired) { setPlanUsage(null); return; }
+    let active=true;
+    const refresh=()=>void apiRequest<PlanUsage>('/plan-usage').then(value=>{if(active)setPlanUsage(value);}).catch(()=>undefined);
+    refresh();
+    const timer=setInterval(refresh,60000);
+    return ()=>{active=false;clearInterval(timer);};
   }, [user, trialExpired, view]);
 
   // After paying, the platform extends the plan within seconds: keep checking until the end date moves.
@@ -184,6 +193,10 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'opportunities') {
+      setView('opportunities');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
     const googleStatus = params.get('google');
     if (!googleStatus) return;
     const connected=googleStatus === 'connected';
@@ -250,6 +263,14 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
 
   return (
     <RecordPermissions.Provider value={user}><main className={`dashboard-app min-h-screen bg-[#f6f7f9] ${['companies','requests','plansadmin','links','knowledge','agent','access','templates','contacts'].includes(view) ? 'platform-shell' : ''}`}>
+      {savedNotice && <div className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/50 p-4" role="presentation" onClick={()=>setSavedNotice(null)}>
+        <div role="dialog" aria-modal="true" aria-labelledby="saved-title" className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl" onClick={event=>event.stopPropagation()}>
+          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-2xl font-bold text-emerald-700">✓</div>
+          <h2 id="saved-title" className="mt-4 text-xl font-bold text-sabero-navy">Guardado con éxito</h2>
+          <p className="mt-2 text-sm text-slate-600">{savedNotice}</p>
+          <button type="button" autoFocus onClick={()=>setSavedNotice(null)} className="mt-6 min-h-11 w-full rounded-xl bg-sabero-navy px-4 font-bold text-white">Entendido</button>
+        </div>
+      </div>}
       {menuOpen && (
         <button
           type="button"
@@ -294,6 +315,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
             </div>
           ))}
         </nav>
+        {user && ['owner', 'admin'].includes(user.role) && <MobileNotifications />}
         <button type="button" onClick={()=>void requestSignOut()} title="Cerrar sesión" aria-label="Cerrar sesión" className={`mt-4 flex min-h-11 shrink-0 items-center gap-3 rounded-xl border-t border-white/10 px-4 text-sm text-blue-200 hover:bg-white/10 ${sidebarCollapsed?'xl:justify-center xl:px-0':''}`}><LogOut className="h-5 w-5 shrink-0"/><span className={sidebarCollapsed?'xl:hidden':''}>Cerrar sesión</span></button>
       </aside>
       <section className={`min-w-0 overflow-x-clip transition-[padding] duration-200 motion-reduce:transition-none ${sidebarCollapsed ? 'xl:pl-20' : 'xl:pl-64'}`}>
@@ -326,10 +348,13 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
         </header>
         <div className="grid min-w-0 gap-6 p-5 xl:p-10">
           {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
+          {planUsage?.audio?.enabled && planUsage.audio.percent >= 80 && (user?.role==='owner'||user?.role==='admin') && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            Transcripción de audios · {planUsage.audio.percent}% utilizado. {planUsage.audio.percent>=100?'Cupo agotado. El agente solicitará texto y seguirá atendiendo.':planUsage.audio.percent>=90?'Queda un 10% o menos de cuota.':'Estás cerca del límite de tu plan.'} No se aplican cargos adicionales.
+          </div>}
           {view === 'companies' && platformAdmin && <Companies adminCompanyId={companyId} />}
           {view === 'requests' && platformAdmin && <AccessRequests adminCompanyId={companyId} />}
           {view === 'plansadmin' && platformAdmin && <PlansAdmin />}
-          {view === 'contacts' && <Contacts onOpportunity={id => {setFocusedOpportunity(id);void navigateTo('opportunities');}} />}
+          {view === 'contacts' && <Contacts manualAudio={planUsage?.audio?.manual} onOpportunity={id => {setFocusedOpportunity(id);void navigateTo('opportunities');}} />}
           {view === 'usage' && <Usage />}
           {view === 'overview' && user && (trialExpired ? <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
             <h1 className="text-3xl font-black text-sabero-navy">Tu panel</h1>
@@ -351,7 +376,7 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
           )}
           {view === 'access' && <SettingsFrame view="access"><Access users={users} companyId={companyId} reload={loadUsers} pushLog={pushLog} /></SettingsFrame>}
         </div>
-        <footer className="px-5 pb-8"><LegalLinks /></footer>
+        {view !== 'contacts' && <footer className="px-5 pb-8"><LegalLinks /></footer>}
       </section>
       {showPlans && trialExpired && <PlanSubscription owner={user?.role==='owner'} onClose={()=>setShowPlans(false)} onPaid={()=>{
         setShowPlans(false);

@@ -13,7 +13,7 @@ describe('Contact workspace operations',()=>{
     }),conversationLock:jest.fn(async(_company:string,_conversation:string,work:()=>Promise<unknown>)=>work())};
     const messages={summary:jest.fn().mockResolvedValue(options.window===false?[]:[{lastMessageAt:new Date()}]),attachment:jest.fn().mockResolvedValue(null)};
     const control={get:jest.fn().mockResolvedValue({mode:options.human===false?'auto':'human',assignee_id:'advisor-a'})};
-    const whatsapp={sendOperator:jest.fn().mockResolvedValue({provider_message_id:'provider-a'}),downloadMedia:jest.fn()};
+    const whatsapp={sendOperator:jest.fn().mockResolvedValue({provider_message_id:'provider-a'}),uploadMedia:jest.fn().mockResolvedValue('provider-media-a'),downloadMedia:jest.fn()};
     const opportunities={note:jest.fn().mockResolvedValue({}),changeStage:jest.fn().mockResolvedValue({})};
     const audit={record:jest.fn().mockResolvedValue(undefined)};
     const service=new ContactWorkspaceService(db as any,messages as any,control as any,whatsapp as any,opportunities as any,{} as any,{} as any,{} as any,{} as any,audit as any,{} as any);
@@ -21,6 +21,12 @@ describe('Contact workspace operations',()=>{
     jest.spyOn(service,'conversation').mockResolvedValue({id:'chat-a'});
     return {service,db,messages,control,whatsapp,opportunities,audit};
   }
+  it('blocks expired audio before retrieving media',async()=>{
+    const {service,messages,whatsapp}=setup();
+    messages.attachment.mockResolvedValue({kind:'audio',id:'a',created_at:new Date(Date.now()-86400001)});
+    await expect(service.download('company-a','lead-a','chat-a','a')).rejects.toThrow();
+    expect(whatsapp.downloadMedia).not.toHaveBeenCalled();
+  });
   it('requires explicit human takeover before sending',async()=>{
     const {service,whatsapp}=setup({human:false});
     await expect(service.send('company-a','lead-a',user,input)).rejects.toThrow('Toma la conversación');expect(whatsapp.sendOperator).not.toHaveBeenCalled();
@@ -54,5 +60,29 @@ describe('Contact workspace operations',()=>{
   it('blocks opt-outs before claiming or sending a message',async()=>{
     const {service,db,whatsapp}=setup();db.query.mockResolvedValueOnce({rowCount:1,rows:[{} as any]});
     await expect(service.send('company-a','lead-a',user,input)).rejects.toThrow('pidió no recibir');expect(whatsapp.sendOperator).not.toHaveBeenCalled();
+  });
+  it('uploads a saved company video to WhatsApp before manually sending it',async()=>{
+    const {service,whatsapp}=setup();
+    (service as any).agentVideos={
+      byId:jest.fn().mockResolvedValue({id:'video-a',title:'Recorrido',storage_key:'company-a/agent-videos/00000000-0000-4000-8000-000000000001.mp4'}),
+      readForSend:jest.fn().mockResolvedValue({buffer:Buffer.from('mp4'),url:undefined}),
+    };
+    await service.send('company-a','lead-a',user,{request_id:input.request_id,video_id:'video-a'});
+    expect(whatsapp.uploadMedia).toHaveBeenCalledWith('company-a',expect.objectContaining({mimetype:'video/mp4',originalname:'Recorrido.mp4'}));
+    expect(whatsapp.sendOperator).toHaveBeenCalledWith('company-a','51900000000',expect.objectContaining({
+      text:'Recorrido',media:{id:'provider-media-a',filename:'Recorrido.mp4',mime_type:'video/mp4'},
+    }),'advisor@example.com');
+  });
+  it('keeps previously configured public video links available for manual sending',async()=>{
+    const {service,whatsapp}=setup();
+    (service as any).agentVideos={
+      byId:jest.fn().mockResolvedValue({id:'legacy-video',title:'Tour anterior',url:'https://example.org/tour.mp4'}),
+      readForSend:jest.fn().mockResolvedValue({buffer:undefined,url:'https://example.org/tour.mp4'}),
+    };
+    await service.send('company-a','lead-a',user,{request_id:input.request_id,video_id:'legacy-video'});
+    expect(whatsapp.uploadMedia).not.toHaveBeenCalled();
+    expect(whatsapp.sendOperator).toHaveBeenCalledWith('company-a','51900000000',expect.objectContaining({
+      text:'Tour anterior',videoLink:{url:'https://example.org/tour.mp4',title:'Tour anterior'},
+    }),'advisor@example.com');
   });
 });

@@ -41,6 +41,8 @@ const whatsappModes: Record<WhatsAppSignupMode, { label: string; help: string }>
   reconnect: { label: 'Reconectar un número de Sabero', help: 'Selecciona el portafolio, la cuenta y el número que ya usabas en Sabero. Vuelve a conceder los permisos de gestión y mensajería.' },
 };
 
+const SUPPORT_WHATSAPP = (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || '').replace(/\D/g, '');
+
 export function Links({ companyId, pushLog, reload, googleConnectionResult: oauthResult }: { companyId: string; pushLog: (m: string) => void; reload: () => void; googleConnectionResult?:{ok:boolean;message:string}|null }) {
   const [whatsappConfig, setWhatsappConfig] = useState<WhatsAppEmbeddedSignupConfig | null>(null);
   const [whatsappConnections, setWhatsappConnections] = useState<WhatsAppConnection[]>([]);
@@ -436,6 +438,10 @@ export function Links({ companyId, pushLog, reload, googleConnectionResult: oaut
             </form>;
           })}
           <a className="text-sm font-semibold underline" href="https://business.facebook.com/latest/whatsapp_manager/" target="_blank" rel="noreferrer">Abrir Administrador de WhatsApp</a>
+          <div className="rounded-xl border border-slate-200 p-4 text-sm">
+            <p className="font-semibold text-sabero-navy">¿Necesitas ayuda para vincular tu número con Facebook (Meta)?</p>
+            <a className="mt-2 inline-flex min-h-10 items-center rounded-full bg-emerald-600 px-4 font-semibold text-white" href={`https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent('Hola, necesito ayuda para vincular mi número de WhatsApp con Facebook (Meta).')}`} target="_blank" rel="noreferrer"><MessageCircle className="mr-2 h-4 w-4"/>Pedir ayuda por WhatsApp</a>
+          </div>
         </section>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">
           <Button className="!min-h-12 !px-2 text-center text-xs leading-tight sm:!px-4 sm:text-sm" onClick={() => void connectWhatsApp()} disabled={whatsappBusy || !whatsappConfig?.enabled}>

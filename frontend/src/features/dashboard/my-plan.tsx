@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { CalendarClock } from 'lucide-react';
+import { CalendarClock, Clock3, Mic, AudioLines, Infinity as Unlimited } from 'lucide-react';
 import { currentPlans, usePlans } from '@/lib/use-plans';
 import { Button } from '@/components/ui';
 import { PlanCard, PlanGrid } from '@/components/plan-card';
@@ -11,6 +11,7 @@ export type PlanUsage = {
   period: string;
   contacts: { used: number; limit: number | null; not_attended: number };
   images: { used: number; limit: number; own_key: boolean };
+  audio?: {enabled:boolean;manual:boolean;limit:number;used:number;ms:number;minutes:number;percent:number;renew:string|null}|null;
   catalog_photos?: { used: number; limit: number };
 };
 
@@ -81,7 +82,7 @@ export function MyPlan({ info, usage, loading, owner, onRenew }: { info: PlanInf
     <div className="min-w-0 rounded-3xl border border-slate-200 bg-white p-4 sm:p-8">
       <h2 className="sr-only">Mi plan</h2>
       {loading && !info && <p className="mt-4 text-sm text-slate-600">Consultando tu plan…</p>}
-      {info && !timer && <p className="mt-4 text-sm leading-6 text-slate-600">Tu cuenta {info.plan ? <>tiene el plan <strong>{planName(info.plan)}</strong> y </> : ''}no tiene fecha de vencimiento.</p>}
+      {info && !timer && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-sabero-navy">{info.plan&&planName(info.plan)}<span className="inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800"><Unlimited size={17}/>Cuenta sin vencimiento</span></div>}
       {usage && <UsageMeters usage={usage} />}
       {info && <PlanList info={info} timer={timer} owner={owner} onRenew={onRenew} />}
       {info && timer && (
@@ -146,6 +147,55 @@ function Meter({ label, used, limit, unit }: { label: string; used: number; limi
   );
 }
 
+function AudioUsage({audio:a}:{audio:NonNullable<PlanUsage['audio']>}) {
+  const full = a.percent >= 100;
+  const available = a.enabled && !full ? Math.max(0,a.limit-a.used) : 0;
+  const raw = Math.max(a.limit ? 100*a.used/a.limit : 0, a.minutes ? 100*a.ms/(60000*a.minutes) : 0);
+  const pct = full ? 100 : Math.min(99.9,raw);
+  const format = (n:number) => n.toLocaleString('es-PE',{maximumFractionDigits:1});
+  const label = pct>0 && pct<0.1 ? '< 0.1' : format(pct);
+  const duration = (ms:number) => {
+    const s=Math.max(0,Math.floor(ms/1000));
+    if(ms>0 && !s)return '< 1 s';
+    return s<60 ? s+' s' : Math.floor(s/60)+' min'+(s%60?' '+s%60+' s':'');
+  };
+  const renew = a.renew && new Date(a.renew).toLocaleDateString('es-PE',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  const status = !a.enabled?'Inactiva':full?'Agotada':'Activa';
+  const tone = !a.enabled?'bg-slate-100 text-slate-600':full?'bg-rose-50 text-rose-800':'bg-emerald-50 text-emerald-800';
+  return <article aria-label="Transcripción de audios" className="col-span-full min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="bg-gradient-to-br from-teal-50 via-white to-white p-4 sm:p-6">
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="grid h-9 w-9 place-items-center rounded-xl bg-teal-800 text-white"><AudioLines size={21}/></span>
+        <h3 className="flex-1 text-base font-bold leading-tight text-sabero-navy sm:text-lg">Transcripción de audios</h3>
+        <span className={'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold '+tone}><span className="h-1.5 w-1.5 rounded-full bg-current"/>{status}</span>
+      </header>
+      {a.enabled && <>
+        <div className="mt-5 flex flex-wrap items-baseline gap-x-2 text-sabero-navy">
+          <strong className="text-4xl font-black tracking-tight tabular-nums sm:text-5xl">{format(available)}</strong>
+          <span className="text-sm font-medium text-slate-600">{available===1?'audio disponible':'audios disponibles'}</span>
+        </div>
+        <div className="mt-4 flex flex-wrap justify-between gap-1 text-xs font-medium text-slate-600 sm:text-sm">
+          <span>{format(a.used)} de {format(a.limit)} audios transcritos</span><strong>{label} % de uso</strong>
+        </div>
+        <div role="progressbar" aria-label="Cuota de transcripción utilizada" aria-valuenow={pct} className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100">
+          <div style={{width:pct+'%',minWidth:pct?3:0}} className={'h-full rounded-full '+(full?'bg-rose-500':pct>=80?'bg-amber-500':'bg-teal-600')}/>
+        </div>
+        {pct>=80&&<p role="status" className="mt-3 text-sm font-semibold text-amber-800">{full?'Cuota agotada. El agente sigue respondiendo por texto.':pct>=90?'Queda un 10 % o menos de tu cuota.':'Ya usaste al menos el 80 % de tu cuota.'}</p>}
+      </>}
+    </div>
+    <dl className="grid divide-y divide-slate-200 border-t border-slate-200 bg-slate-50/70 px-4 text-sm sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:px-0 sm:py-4">
+      {[
+        {Icon:Clock3,title:'Tiempo transcrito',value:duration(a.ms),hint:a.minutes?duration(a.minutes*60000-a.ms)+' disponibles':'Sin límite de minutos'},
+        {Icon:CalendarClock,title:'Renovación de cuota',value:renew||'Cuota única',hint:renew?'Hora UTC':'Periodo de prueba'},
+        {Icon:Mic,title:'Envío manual',value:a.manual?'Habilitado':'Desactivado',hint:'Notas de voz'}
+      ].map(({Icon,title,value,hint})=><div key={title} className="flex flex-wrap items-center justify-between gap-2 py-3 sm:block sm:px-4 sm:py-0">
+        <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600"><Icon size={16} className="shrink-0 text-teal-700"/>{title}</dt>
+        <dd className="text-right font-bold text-sabero-navy sm:mt-2 sm:text-left">{value}<span className="block text-xs font-normal text-slate-500">{hint}</span></dd>
+      </div>)}
+    </dl>
+  </article>;
+}
+
 /** Contacts and images used out of the plan allowance, with a warning from 80% and a clear message at the limit. */
 function UsageMeters({ usage }: { usage: PlanUsage }) {
   const { contacts, images } = usage;
@@ -156,6 +206,7 @@ function UsageMeters({ usage }: { usage: PlanUsage }) {
     <section aria-label="Uso del plan" className="mt-6">
       <h2 className="text-xl font-black text-sabero-navy">Uso de tu plan</h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {usage.audio && <AudioUsage audio={usage.audio} />}
         {contacts.limit !== null && <Meter label="Contactos nuevos" used={contacts.used} limit={contacts.limit} unit={usage.period === 'trial' ? 'Durante tu prueba' : 'Este mes, se reinicia el día 1'} />}
         {usage.catalog_photos && usage.catalog_photos.used > 0 && <Meter label="Fotos del catálogo" used={usage.catalog_photos.used} limit={usage.catalog_photos.limit} unit="Se liberan al eliminar un producto con foto" />}
         {images.limit > 0 && <Meter label="Imágenes leídas" used={images.used} limit={images.limit} unit={images.own_key ? 'Usas tu propia clave: no se descuenta' : usage.period === 'trial' ? 'Durante tu prueba' : 'Este mes, se reinicia el día 1'} />}

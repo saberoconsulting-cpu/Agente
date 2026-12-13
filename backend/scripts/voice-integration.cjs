@@ -1,0 +1,76 @@
+// Requires a dedicated local test cluster. Uses an isolated schema for every run.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {Pool}=require('pg');
+const {randomUUID}=require('node:crypto');
+const {WhatsappEventQueue}=require('../src/modules/whatsapp/events/whatsapp-event-queue');
+const {VoiceService}=require('../src/modules/plans/voice.service');
+const {MessageStore}=require('../src/modules/platform/message-store.service');
+const {ConfigService}=require('@nestjs/config');
+const schema='voice_'+randomUUID().replaceAll('-','');
+assert.equal(process.env.PGHOST,'127.0.0.1');
+assert.equal(process.env.PGUSER,'voice_test');
+const pool=new Pool({options:'-c search_path='+schema,max:12});
+const query=pool.query.bind(pool);
+const db={query,sharedQuery:query};
+async function run(){
+  await query('create schema '+schema);
+  await query('create table whatsapp_connections(phone_number_id text,waba_id text,company_id text,display_phone_number text,verified_name text,connected_at timestamptz,revoked_at timestamptz,status text,updated_at timestamptz)');
+  for(const file of fs.readdirSync('prisma/shared').filter(x=>x.endsWith('.sql')).sort())
+    await query(fs.readFileSync('prisma/shared/'+file,'utf8'));
+  const plans=await import('../../platform/src/plans.mjs');
+  const rows=await plans.listPlans(db);
+  assert.deepEqual(rows.map(r=>r.audio_count),[50,50,80,120,200,500]);
+  const pro=rows.find(r=>r.id==='pro');
+  await plans.savePlan(db,'pro',{...pro,audio_count:2});
+  assert.equal(await plans.planAmount(db,'pro'),2000);
+  const reserve=(tenant,id,ms=10000)=>query("select reserve_voice($1,$2,'2026-12','basic','inbound',$3,4,1) state",[tenant,id,ms]).then(r=>r.rows[0].state);
+  const results=await Promise.all(Array.from({length:32},(_,i)=>reserve('a',String(i))));
+  assert.equal(results.filter(r=>r==='processing').length,4);
+  assert.equal(await reserve('b','0',59000),'processing');
+  assert.equal(await reserve('b','0'),'duplicate');
+  assert.equal(await reserve('b','1',1001),'limit');
+  const queue=new WhatsappEventQueue(db);
+  const events=['1','2','3'].map((id,i)=>({event_key:id,field:'messages',phone_number_id:'p',
+    payload:{value:{messages:[{from:i===2?'other':'same',type:'audio',id}]}}}));
+  assert.equal(await queue.enqueue(events),3);
+  assert.equal(await queue.enqueue(events),0);
+  assert.equal((await queue.claim(8,false)).length,0);
+  const batch=(await Promise.all([queue.claim(8,true),queue.claim(8,true)])).flat();
+  assert.deepEqual(batch.map(r=>r.event_key).sort(),['1','3']);
+  await queue.complete(batch.find(r=>r.event_key==='1').id);
+  assert.equal((await queue.claim(8))[0].event_key,'2');
+  console.log('Migrations, plans, prices, 32 reservations, isolation, duration, FIFO, duplicate events OK');
+  if(!process.env.VOICE_URL)return;
+  assert.match(process.env.VOICE_URL,/^http:\/\/127\.0\.0\.1:\d+$/);
+  await query('create table messages(company_id text,provider_message_id text,text_body text)');
+  await query("insert into messages values ('c','in',null),('d','in',null),('c','out',null)");
+  const platform={assertCompany:()=>{},audioPlan:()=>plans.getPlan(db,'pro'),isAdministrator:u=>u.role==='test'};
+  const service=new VoiceService(db,new ConfigService(),{planPeriod:async()=>({plan:'pro',period:'2026-12'})},platform,new MessageStore(platform,db));
+  const ogg=await service.encode('c',fs.readFileSync(process.env.TEST_WAV));
+  const load=async()=>ogg;
+  const texts=await Promise.all(['in','out'].map(id=>service.transcribe('c',id,id==='in'?'inbound':'outbound',load)));
+  assert.ok(texts.every(t=>t.toLowerCase().includes('sistema solar')));
+  assert.equal((await query("select text_body from messages where company_id='d'")).rows[0].text_body,null);
+  assert.equal((await service.usage('c')).percent,100);
+  let loaded=false;
+  await service.transcribe('c','extra','inbound',async()=>{loaded=true;return ogg;});
+  assert.equal(loaded,false);
+  await service.allowManual('c');
+  const disabled=await plans.savePlan(db,'pro',{...pro,audio_manual:false,audio_seconds:1});
+  await assert.rejects(service.allowManual('c'));
+  assert.equal(await service.transcribe('d','in','inbound',load),'');
+  assert.equal((await service.usage('d')).used,0);
+  await plans.savePlan(db,'pro',{...disabled,audio_seconds:0,audio_manual:true});
+  assert.equal(await service.transcribe('d','bad','inbound',async()=>Buffer.from('invalid audio content')),'');
+  assert.equal((await service.usage('d')).used,0);
+  if(process.env.TEST_WEBM)assert.ok((await service.encode('c',fs.readFileSync(process.env.TEST_WEBM))).length);
+  await assert.rejects(service.metrics({role:'tenant'}));
+  const metrics=await service.metrics({role:'test'});
+  assert.ok(metrics.rows.some(r=>r.company_id==='c'&&r.total===2));
+  console.log('Voice HTTP, manual encode, concurrent inference, history, quota fallback, admin metrics OK',metrics.runtime);
+}
+run().catch(e=>{console.error(e.message,e.stack);process.exitCode=1;}).finally(async()=>{
+  await query('drop schema if exists '+schema+' cascade');
+  await pool.end();
+});

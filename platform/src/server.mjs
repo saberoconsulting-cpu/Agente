@@ -196,7 +196,8 @@ export function createHandler(registry, mongo) {
         const conversationId=url.searchParams.get('conversationId');const messageId=url.searchParams.get('messageId');
         if(!/^[a-f0-9-]{36}$/i.test(messageId||'')||!/^[a-f0-9-]{36}$/i.test(conversationId||''))return send(400,{error:'Invalid identity'});
         const message=await db.collection('messages').findOne({conversationId,id:messageId});
-        return send(200,{attachment:message?presentMessage(message).presentation?.attachment||null:null});
+        const attachment=message?presentMessage(message).presentation?.attachment:null;
+        return send(200,{attachment:attachment?{...attachment,created_at:message.createdAt}:null});
       }
       if (url.pathname === '/v1/contact-messages' && req.method === 'GET') {
         const contactId = url.searchParams.get('contactId');

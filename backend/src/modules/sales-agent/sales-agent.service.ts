@@ -1,3 +1,4 @@
+import { readVideos, videoPrompt, selectVideos } from './videos';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { DeepSeekProvider } from '../ai-providers/deepseek.provider';
@@ -16,6 +17,7 @@ type RespondInput = {
   conversationId?: string;
   leadId?: string;
   inboundMessageId?: string;
+  textOnly?: boolean;
 };
 
 /** Prompt budgets: older turns are already summarised in the conversation memory, so only the recent exchange is sent. */
@@ -99,18 +101,19 @@ export class SalesAgentService {
     const historyItems = trimHistory(history.items.filter(item => item.textBody && (!input.inboundMessageId || item.providerMessageId !== input.inboundMessageId)));
     const latest = historyItems[historyItems.length - 1];
     if (!input.inboundMessageId && latest?.direction === 'inbound' && latest.textBody === input.message) historyItems.pop();
+    const library = input.textOnly ? [] : readVideos(policies.find(p => p.policy_key === 'agent_videos')?.policy_text ?? '[]') ?? [];
     const messages: AiMessage[] = [
       {
         role: 'system',
         content: this.buildSystemPrompt({
           companyId: input.companyId,
           settings,
-          policies,
+          policies: policies.filter(p => p.policy_key !== 'agent_videos'),
           services,
           context,
           memory,
           catalog: catalogBlock,
-        }),
+        }) + (library.length ? '\n' + videoPrompt(library) : ''),
       },
       ...historyItems
         .map((item): AiMessage => ({
@@ -121,13 +124,15 @@ export class SalesAgentService {
     ];
 
     const completion = await this.deepSeek.complete({ companyId: input.companyId, messages, maxTokens: 160 });
+    const reply = selectVideos(completion.content, library);
     void this.pipeline?.sync(input);
 
     return {
       company_id: input.companyId,
       provider: completion.provider,
       model: completion.model,
-      answer: whatsappReply(completion.content),
+      answer: whatsappReply(reply.text || (reply.videos.length ? '¿Qué te gustaría conocer con más detalle?' : '')),
+      videos: reply.videos,
       references: context.map((item) => ({
         title: item.title,
         source_id: item.source_id,

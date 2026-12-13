@@ -14,9 +14,15 @@ export const planSchema = `CREATE TABLE IF NOT EXISTS platform_plans (
  description text NOT NULL DEFAULT '', images int NOT NULL DEFAULT 0, contacts int NOT NULL DEFAULT 0, catalog_photos int NOT NULL DEFAULT 0,
  support_title text NOT NULL DEFAULT '', support_detail text NOT NULL DEFAULT '', highlight boolean NOT NULL DEFAULT false,
  active boolean NOT NULL DEFAULT true, sort int NOT NULL DEFAULT 0, updated_by text, updated_at timestamptz NOT NULL DEFAULT now()
-);`;
+);
+ALTER TABLE platform_plans ADD COLUMN IF NOT EXISTS audio_enabled boolean NOT NULL DEFAULT true,
+ ADD COLUMN IF NOT EXISTS audio_count integer,
+ ADD COLUMN IF NOT EXISTS audio_minutes integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS audio_seconds integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS audio_manual boolean NOT NULL DEFAULT true;
+UPDATE platform_plans SET audio_count=images WHERE audio_count IS NULL;`;
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
-const columns = 'id,name,price::float8 AS price,tagline,description,images,contacts,catalog_photos,support_title,support_detail,highlight,active,sort,updated_at';
+const columns = 'id,name,price::float8 AS price,tagline,description,images,contacts,catalog_photos,audio_enabled,coalesce(audio_count,images) AS audio_count,audio_minutes,audio_seconds,audio_manual,support_title,support_detail,highlight,active,sort,updated_at';
 
 let seeded = false;
 async function seed(db) {
@@ -24,8 +30,8 @@ async function seed(db) {
   // The table is created at deploy time; the runtime role may not be allowed to run DDL, which is fine when it already exists.
   await db.query(planSchema).catch(() => undefined);
   for (const plan of DEFAULT_PLANS) {
-    await db.query(`INSERT INTO platform_plans(id,name,price,tagline,description,images,contacts,catalog_photos,support_title,support_detail,highlight,active,sort)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(id) DO NOTHING`,
+    await db.query(`INSERT INTO platform_plans(id,name,price,tagline,description,images,contacts,catalog_photos,support_title,support_detail,highlight,active,sort,audio_count)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$6) ON CONFLICT(id) DO NOTHING`,
     [plan.id, plan.name, plan.price, plan.tagline, plan.description, plan.images, plan.contacts, plan.catalog_photos, plan.support_title, plan.support_detail, plan.highlight, plan.active, plan.sort]);
   }
   seeded = true;
@@ -63,6 +69,9 @@ export function planInput(id, body) {
     if (!Number.isInteger(value) || value < 0 || value > max) fail(`Revisa ${key}.`);
     return value;
   };
+  for (const key of ['audio_enabled','audio_manual']) {
+    if (body[key] !== undefined && typeof body[key] !== 'boolean') fail('Revisa los permisos de audio.');
+  }
   const price = Number(body.price);
   if (!Number.isFinite(price) || price < 0 || price > 100000) fail('Revisa el precio.');
   if (id === 'trial' && price !== 0) fail('La prueba gratis siempre cuesta 0.');
@@ -70,6 +79,10 @@ export function planInput(id, body) {
   return {
     name: text('name', 40, true), price: Math.round(price * 100) / 100, tagline: text('tagline', 100), description: text('description', 300),
     images: whole('images', 100000), contacts: whole('contacts', 1000000), catalog_photos: whole('catalog_photos', 100000),
+    audio_enabled: body.audio_enabled, audio_manual: body.audio_manual,
+    audio_count: body.audio_count === undefined ? null : whole('audio_count', 100000),
+    audio_minutes: body.audio_minutes === undefined ? null : whole('audio_minutes', 1000000),
+    audio_seconds: body.audio_seconds === undefined ? null : whole('audio_seconds', 300),
     support_title: text('support_title', 80), support_detail: text('support_detail', 200),
     highlight: body.highlight === true, active: id === 'trial' ? true : body.active !== false,
   };
@@ -79,7 +92,10 @@ export async function savePlan(db, id, body, actor = 'admin') {
   const value = planInput(id, body);
   await seed(db);
   const { rows } = await db.query(`UPDATE platform_plans SET name=$2,price=$3,tagline=$4,description=$5,images=$6,contacts=$7,catalog_photos=$8,
-    support_title=$9,support_detail=$10,highlight=$11,active=$12,updated_by=$13,updated_at=now() WHERE id=$1 RETURNING ${columns}`,
-  [id, value.name, value.price, value.tagline, value.description, value.images, value.contacts, value.catalog_photos, value.support_title, value.support_detail, value.highlight, value.active, String(actor).slice(0, 120)]);
+    support_title=$9,support_detail=$10,highlight=$11,active=$12,updated_by=$13,
+    audio_enabled=coalesce($14,audio_enabled),audio_count=coalesce($15,audio_count),
+    audio_minutes=coalesce($16,audio_minutes),audio_seconds=coalesce($17,audio_seconds),
+    audio_manual=coalesce($18,audio_manual),updated_at=now() WHERE id=$1 RETURNING ${columns}`,
+  [id, value.name, value.price, value.tagline, value.description, value.images, value.contacts, value.catalog_photos, value.support_title, value.support_detail, value.highlight, value.active, String(actor).slice(0, 120), value.audio_enabled,value.audio_count,value.audio_minutes,value.audio_seconds,value.audio_manual]);
   return rows[0];
 }

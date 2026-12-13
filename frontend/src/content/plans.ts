@@ -6,6 +6,7 @@ export type PublicPlan = {
   tagline: string;
   description: string;
   images: string;
+  audios?: number;
   imagesShort: string;
   contacts: string;
   contactsShort: string;

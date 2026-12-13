@@ -70,9 +70,16 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Plans that can be shown and bought now. `plans: null` means the app has no catalogue and uses its built-in one. */
+  async audioPlan(id: string) {
+    const plans = await this.loadPlans();
+    return plans?.find(row => row.id === id);
+  }
+
   async publicPlans() {
     const rows = await this.loadPlans();
-    return {plans: rows ? rows.filter(row => row.active === true && row.id !== 'unlimited') : null};
+    const ready = !!this.config.get('VOICE_URL') && (this.config.get<string>('VOICE_TOKEN') || '').length >= 32;
+    return {plans: rows ? rows.filter(row => row.active === true && row.id !== 'unlimited')
+      .map(row => ready ? row : {...row, audio_enabled:false, audio_manual:false}) : null};
   }
 
   async adminPlans(user: AuthTokenPayload) {

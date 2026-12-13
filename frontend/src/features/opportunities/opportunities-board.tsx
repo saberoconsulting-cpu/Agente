@@ -19,6 +19,9 @@ const labels: Record<string, string> = { nuevo: 'Nuevos contactos', calificado: 
 const colors: Record<string, string> = { nuevo: '#4594f4', calificado: '#8270df', reunion_propuesta: '#e8a23c', reunion_agendada: '#24a8a1', propuesta: '#cd79bc', reservado: '#e8a23c', pagado: '#24a8a1', en_envio: '#8270df', ganado: '#27a777', perdido: '#9aa6b6' };
 const closed = (stage: string) => ['ganado', 'perdido'].includes(stage);
 const shortDate = (date: string) => new Date(date).toLocaleDateString('es-PE', { day: 'numeric', month: 'short' });
+const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const monthStart = (offset = 0) => { const today = new Date(); return localDate(new Date(today.getFullYear(), today.getMonth() + offset, 1)); };
+const monthEnd = (offset = 0) => { const today = new Date(); return localDate(new Date(today.getFullYear(), today.getMonth() + offset + 1, 0)); };
 const failure = (error: unknown) => error instanceof Error ? error.message : 'No se pudo completar la acción. Inténtalo de nuevo.';
 
 export function Opportunities({ items, users, drafts, canOperate, reload, initialSelectedId }: { items: Opportunity[]; users: SessionUser[]; drafts: OpportunityFollowupDraft[]; canOperate: boolean; reload: () => Promise<void>; initialSelectedId?:string|null }) {
@@ -27,6 +30,8 @@ export function Opportunities({ items, users, drafts, canOperate, reload, initia
   const [config, setConfig] = useState<Configuration | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
+  const [from, setFrom] = useState(() => monthStart());
+  const [to, setTo] = useState(() => monthEnd());
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -156,11 +161,17 @@ export function Opportunities({ items, users, drafts, canOperate, reload, initia
     const extra = [...new Set(cards.map(card => card.stage))].filter(stage => !base.some(s => s.id === stage));
     return [...base, ...extra.map(id => ({ id, label: labels[id] || id }))];
   }, [config, cards]);
-  const filtered = cards.filter(card => `${card.lead_name || ''} ${card.whatsapp_number} ${card.service_interest || ''} ${card.next_action || ''}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()) && (filter === 'all' || (filter === 'open' ? !closed(card.stage) : filter === 'manual' ? card.score_signals?.manual_stage === true : card.stage === filter)));
-  const open = cards.filter(card => !closed(card.stage)).length;
-  const meetingCount = cards.filter(card => ['reunion_propuesta', 'reunion_agendada'].includes(card.stage)).length;
-  const reserved = cards.filter(card => ['reservado', 'pagado', 'en_envio'].includes(card.stage)).length;
-  const won = cards.filter(card => card.stage === 'ganado').length;
+  const periodCards = cards.filter(card => {
+    const created = new Date(card.created_at);
+    if (Number.isNaN(created.getTime())) return false;
+    const day = localDate(created);
+    return (!from || day >= from) && (!to || day <= to);
+  });
+  const filtered = periodCards.filter(card => `${card.lead_name || ''} ${card.whatsapp_number} ${card.service_interest || ''} ${card.next_action || ''}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()) && (filter === 'all' || (filter === 'open' ? !closed(card.stage) : filter === 'manual' ? card.score_signals?.manual_stage === true : card.stage === filter)));
+  const open = periodCards.filter(card => !closed(card.stage)).length;
+  const meetingCount = periodCards.filter(card => ['reunion_propuesta', 'reunion_agendada'].includes(card.stage)).length;
+  const reserved = periodCards.filter(card => ['reservado', 'pagado', 'en_envio'].includes(card.stage)).length;
+  const won = periodCards.filter(card => card.stage === 'ganado').length;
   const selectedCard = cards.find(card => card.id === selected);
 
   return <div className={styles.page}>
@@ -170,7 +181,7 @@ export function Opportunities({ items, users, drafts, canOperate, reload, initia
     </header>
 
     <div className={styles.metrics}>
-      {[{ label: 'CONTACTOS EN EL TABLERO', value: cards.length, icon: Users, foot: 'Tu cartera de oportunidades', color: '#3187ed' }, { label: 'CONVERSACIONES ABIERTAS', value: open, icon: MessageCircle, foot: 'Con un siguiente paso por dar', color: '#8370dd' }, { label: config?.mode === 'products' ? 'PEDIDOS EN PROCESO' : 'REUNIONES EN PROCESO', value: config?.mode === 'products' ? reserved : meetingCount, icon: CalendarClock, foot: config?.mode === 'products' ? 'Reservados, pagados o en envío' : 'Por coordinar o ya agendadas', color: '#df9e39' }, { label: 'CLIENTES GANADOS', value: won, icon: Target, foot: cards.length ? `${Math.round(won / cards.length * 100)}% de tus oportunidades` : 'Cada conversación cuenta', color: '#22a47a' }].map(metric => <div key={metric.label} className={styles.metric}><div><span>{metric.label}</span><i style={{ color: metric.color, background: `${metric.color}12` }}><metric.icon size={18} /></i></div><strong>{metric.value.toString().padStart(2, '0')}</strong><small>{metric.foot}</small></div>)}
+      {[{ label: 'CONTACTOS EN EL TABLERO', value: periodCards.length, icon: Users, foot: 'Tu cartera de oportunidades', color: '#3187ed' }, { label: 'CONVERSACIONES ABIERTAS', value: open, icon: MessageCircle, foot: 'Con un siguiente paso por dar', color: '#8370dd' }, { label: config?.mode === 'products' ? 'PEDIDOS EN PROCESO' : 'REUNIONES EN PROCESO', value: config?.mode === 'products' ? reserved : meetingCount, icon: CalendarClock, foot: config?.mode === 'products' ? 'Reservados, pagados o en envío' : 'Por coordinar o ya agendadas', color: '#df9e39' }, { label: 'CLIENTES GANADOS', value: won, icon: Target, foot: periodCards.length ? `${Math.round(won / periodCards.length * 100)}% de tus oportunidades` : 'Cada conversación cuenta', color: '#22a47a' }].map(metric => <div key={metric.label} className={styles.metric}><div><span>{metric.label}</span><i style={{ color: metric.color, background: `${metric.color}12` }}><metric.icon size={18} /></i></div><strong>{metric.value.toString().padStart(2, '0')}</strong><small>{metric.foot}</small></div>)}
     </div>
 
     {error && <div className={styles.error} role="alert">{error}<button aria-label="Cerrar error" onClick={() => setError('')}><X size={16} /></button></div>}
@@ -178,9 +189,10 @@ export function Opportunities({ items, users, drafts, canOperate, reload, initia
 
     <section className={styles.workspace} aria-label="Tablero de oportunidades">
       <div className={styles.toolbar}>
-        <div className={styles.boardTitle}><LayoutGrid size={19} /><h3>Tablero comercial</h3><span>{cards.length}</span></div>
+        <div className={styles.boardTitle}><LayoutGrid size={19} /><h3>Tablero comercial</h3><span>{periodCards.length}</span></div>
         <div className={styles.toolbarRight}><span className={styles.live}><span /> IA + tu equipo</span><select aria-label="Proceso comercial de tu empresa" value={config?.mode || 'services'} disabled={!canOperate || busy || !config} onChange={e => void changeMode(e.target.value as Configuration['mode'])}><option value="services">Servicios · reuniones</option><option value="products">Productos · ventas</option></select></div>
       </div>
+      <div className={styles.dateFilters}><button type="button" onClick={() => { setFrom(monthStart()); setTo(monthEnd()); }}>Este mes</button><button type="button" onClick={() => { setFrom(monthStart(-1)); setTo(monthEnd(-1)); }}>Mes anterior</button><button type="button" onClick={() => { setFrom(''); setTo(''); }}>Todo el historial</button><label>Desde<input aria-label="Desde fecha de creación" type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Hasta<input aria-label="Hasta fecha de creación" type="date" value={to} onChange={e => setTo(e.target.value)} /></label></div>
       <div className={styles.filters}>
         <div className={styles.tabs}>{[['all', 'Todos'], ['open', 'En curso'], ['manual', 'Gestión manual'], ['perdido', 'No interesados']].map(([id, label]) => <button key={id} className={filter === id ? styles.activeTab : ''} onClick={() => setFilter(id)}>{label}</button>)}</div>
         <label className={styles.search}><Search size={16} /><input aria-label="Buscar oportunidad" placeholder="Buscar nombre o WhatsApp…" value={search} onChange={e => setSearch(e.target.value)} /></label>

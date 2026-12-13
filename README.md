@@ -21,6 +21,12 @@ de entorno anteriores. Más información en [platform/README.md](platform/README
 
 ## Verificación
 
+### Avisos móviles de solicitudes de reunión
+
+El botón **Activar avisos móviles** aparece a propietarios y administradores en el menú del tablero. Cada integrante debe activarlo en su propio dispositivo. En iPhone, primero debe añadir SABERO a la pantalla de inicio y abrirlo desde allí. Después de cada mensaje del cliente, la clasificación comercial detecta si pidió o aceptó explícitamente una llamada, cita o reunión; entonces envía un aviso una vez por conversación. La detección no modifica la respuesta de la IA ni el proceso de agenda.
+
+Antes de desplegar, genera las claves VAPID con `node -e "console.log(require('web-push').generateVAPIDKeys())"` desde `backend`. Configura `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` y `VAPID_SUBJECT` (`mailto:` con un correo propio) en el entorno del backend. Mantén la clave privada fuera del repositorio y conserva el mismo par de claves en futuros despliegues. Aplica la migración `0009_mobile_push` antes de iniciar el backend. El sitio debe servirse por HTTPS.
+
 ### Recuperación de contraseña
 
 En el login, **Olvidé mi contraseña** permite solicitar un código de seis dígitos

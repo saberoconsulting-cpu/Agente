@@ -8,6 +8,8 @@ export type WhatsappEventPayload = {
   value: Record<string, any>;
   /** Id of the raw webhook delivery stored for audit (inbound messages link their message to it). */
   inbound_event_id?: string;
+  /** Set only by our queue producer, never copied from the webhook value. */
+  sentVoice?: { company: string; message: string; media: string };
 };
 
 export type WhatsappEventContext = {
@@ -20,6 +22,7 @@ export type WhatsappEventContext = {
   time: number;
   value: Record<string, any>;
   inboundEventId?: string;
+  sentVoice?: WhatsappEventPayload['sentVoice'];
 };
 
 /** One handler per kind of event (open/closed: a new Meta field is a new handler, nothing else changes). */

@@ -1,4 +1,5 @@
 import { VisionService } from '../ai-providers/vision.service';
+import { VoiceService } from '../plans/voice.service';
 import { PlanLimitsService } from '../plans/plan-limits.service';
 import { ensureTemplateMediaTable } from './whatsapp-template-media';
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
@@ -19,6 +20,7 @@ import { PlatformService } from '../platform/platform.service';
 import { TenantService } from '../tenancy/tenant.service';
 import { tenantContext } from '../tenancy/tenant-context';
 import { graphApiVersion } from './meta-api-version';
+import { AgentVideoStorageService } from '../agent-settings/agent-video-storage.service';
 
 export type WhatsappMessage = {
   id: string;
@@ -53,6 +55,8 @@ export class WhatsappService {
     @Optional() private readonly limits?: PlanLimitsService,
     @Optional() private readonly whatsappEvents?: WhatsappEventsService,
     @Optional() private readonly replyGuard?: WhatsappReplyGuard,
+    @Optional() private readonly voice?: VoiceService,
+    @Optional() private readonly agentVideoStorage?: AgentVideoStorageService,
   ) {}
 
   verifyWebhook(mode: string, verifyToken: string, challenge: string) {
@@ -163,14 +167,24 @@ export class WhatsappService {
 
   private async processInboundMessage(
     message: WhatsappMessage,
-    saved: { conversationId: string; leadId: string },
+    saved: { conversationId: string; leadId: string; inserted?: boolean },
     knownCompanyId?: string,
     attempt: { sent: boolean } = { sent: false },
   ) {
     const companyId = knownCompanyId ?? await this.resolveCompanyId(message.phoneNumberId);
     const attention = this.control ? await this.control.get(companyId, saved.conversationId) : { mode: 'auto' as const, version: undefined };
-    if (attention.mode === 'human') {
-      const text=message.text?.body?.trim();
+    const prior = message.audio && saved.inserted === false
+      ? (await this.messages.list(companyId, saved.conversationId, 30)).items
+        .find(item => item.providerMessageId === message.id && item.direction === 'inbound')?.textBody
+      : null;
+    const transcript = prior || (message.audio && this.voice
+      ? await this.voice.transcribe(companyId, message.id, 'inbound',
+          () => this.downloadMedia(companyId, message.audio!.id, message.phoneNumberId, 16 * 1024 * 1024))
+        .catch(() => '')
+      : '');
+    const stale = attention.changed_at && Number(message.timestamp) < Math.floor(attention.changed_at / 1000);
+    if (attention.mode === 'human' || stale) {
+      const text=message.text?.body?.trim() || transcript;
       if(text&&this.isOptOut(text))await this.registerOptOut(companyId,message.from,text);
       return;
     }
@@ -180,7 +194,11 @@ export class WhatsappService {
         ? this.control.sendIfAutomatic(companyId, saved.conversationId, attention.version, () => this.sendText(message.from, text, companyId, message.phoneNumberId))
         : this.sendText(message.from, text, companyId, message.phoneNumberId);
     };
-    const inboundText = message.text?.body?.trim();
+    const inboundText = message.text?.body?.trim() || transcript;
+    if (message.audio && !inboundText) {
+      await automaticSend('Recibí tu audio, pero no pude transcribirlo. ¿Podrías enviarme tu consulta por escrito, por favor?');
+      return;
+    }
     const caption = message.image?.caption?.trim();
     let agentText = inboundText;
 
@@ -227,9 +245,33 @@ export class WhatsappService {
       conversationId: saved.conversationId,
       leadId: saved.leadId,
       inboundMessageId: message.id,
+      ...(message.audio ? { textOnly: true } : {}),
     });
 
-    await automaticSend(response.answer);
+    if (!(await automaticSend(response.answer))) return;
+    if (message.audio) return;
+    for (const video of response.videos ?? []) {
+      let videoContent: Record<string, unknown>;
+      if (video.storage_key) {
+        if (!this.agentVideoStorage) throw new ServiceUnavailableException('La biblioteca de videos no está disponible.');
+        const buffer = await this.agentVideoStorage.read(companyId, video.storage_key);
+        const mediaId = await this.uploadMedia(companyId, {
+          buffer,
+          originalname: `${video.title.replace(/[\r\n\x00-\x1f]/g, '').slice(0, 70) || 'video'}.mp4`,
+          mimetype: 'video/mp4',
+        });
+        videoContent = { type: 'video', video: { id: mediaId, caption: video.title } };
+      } else if (video.url) {
+        videoContent = { type: 'video', video: { link: video.url, caption: video.title } };
+      } else {
+        throw new ServiceUnavailableException('El video configurado no tiene un archivo disponible.');
+      }
+      const send = () => this.deliver(message.from, videoContent, '[Video] ' + video.title, companyId, { sender: 'ai' }, message.phoneNumberId);
+      const sent = this.control
+        ? await this.control.sendIfAutomatic(companyId, saved.conversationId, attention.version, send)
+        : await send();
+      if (!sent) break;
+    }
   }
 
   private async describeImage(companyId: string, mediaId: string, mimeType?: string, phoneNumberId?: string): Promise<{ status: 'ok'; text: string } | { status: 'limit' | 'unavailable' }> {
@@ -325,7 +367,9 @@ export class WhatsappService {
     const attachment = message.document || message.image || message.audio || message.video;
     const insertResult = await this.messages.save({ companyId, conversationId: conversation.rows[0].id,
       providerMessageId: message.id, direction: 'inbound', messageType: message.type || 'unknown',
-      textBody: text || (attachment && 'caption' in attachment && typeof attachment.caption==='string' ? attachment.caption : null), rawPayload: message, inboundEventId: eventId,
+      textBody: text || (attachment && 'caption' in attachment && typeof attachment.caption==='string' ? attachment.caption : null), rawPayload: message,
+      // The raw webhook belongs to the shared database. Tenant messages cannot reference its ID through a local foreign key.
+      inboundEventId: undefined,
       ...(message.timestamp && Number.isFinite(Number(message.timestamp)) && Number(message.timestamp)>0 ? {createdAt:new Date(Number(message.timestamp)*1000)}:{}),
       presentation: {sender:'contact',...(message.contactName?{sender_name:message.contactName}:{}),...(attachment?{attachment:{id:attachment.id,kind:message.type||'document',filename:message.document?.filename,mime_type:attachment.mime_type}}:{})} });
 
@@ -379,6 +423,10 @@ export class WhatsappService {
       messageType:String(content.type),textBody:preview,rawPayload:response.data,presentation});
     if (!this.messages.mongo) await this.db.query(`insert into outbound_messages(company_id,recipient,text_body,provider_message_id,raw_response) values($1,$2,$3,$4,$5)`,[company,to,preview,providerMessageId,JSON.stringify(response.data)]);
     await this.events.record({companyId:company,eventType:'message.sent',aggregateType:'whatsapp',aggregateId:providerMessageId,payload:{recipient:to,sender:presentation?.sender||'ai'}});
+    if (content.type === 'audio' && presentation?.sender === 'human' && presentation.attachment) {
+      await this.whatsappEvents?.queueSentVoice(company,phoneNumberId,to,providerMessageId,presentation.attachment.id)
+        .catch(() => this.logger.warn('No se pudo encolar la transcripción del audio enviado.'));
+    }
     return {provider_message_id:providerMessageId};
   }
 
@@ -398,7 +446,7 @@ export class WhatsappService {
     } catch { throw new ServiceUnavailableException('No se pudieron consultar las plantillas aprobadas de WhatsApp.'); }
   }
 
-  async sendOperator(companyId: string, to: string, input: {text?:string;template_name?:string;language?:string;parameters?:string[];media?:{id:string;filename:string;mime_type:string}}, senderName: string) {
+  async sendOperator(companyId: string, to: string, input: {text?:string;template_name?:string;language?:string;parameters?:string[];media?:{id:string;filename:string;mime_type:string};videoLink?:{url:string;title:string}}, senderName: string) {
     let content: Record<string,unknown>;
     let preview = input.text || '';
     const presentation:MessagePresentation={sender:'human',sender_name:senderName.slice(0,150)};
@@ -424,12 +472,23 @@ export class WhatsappService {
       if(count)parts.push({type:'body',parameters:params.map(text=>({type:'text',text}))});
       content={type:'template',template:{name:template.name,language:{code:template.language},...(parts.length?{components:parts}:{})}};
       preview=body.replace(/\{\{(\d+)\}\}/g,(_:string,index:string)=>params[Number(index)-1]||'');
+    } else if (input.videoLink) {
+      if (input.media || input.template_name) throw new BadRequestException('Envía el video por separado.');
+      if (preview.length > 1024) throw new BadRequestException('El texto junto al video admite hasta 1024 caracteres.');
+      preview = preview.trim() || input.videoLink.title;
+      content = { type: 'video', video: { link: input.videoLink.url, caption: preview } };
     } else if(input.media){
       if(preview.length>1024)throw new BadRequestException('El texto junto al archivo admite hasta 1024 caracteres.');
-      const kind=input.media.mime_type.startsWith('image/')?'image':'document';
-      content={type:kind,[kind]:{id:input.media.id,...(kind==='document'?{filename:input.media.filename}:{}),...(preview?{caption:preview}:{})}};
+      const audio = input.media.mime_type === 'audio/ogg';
+      const video = input.media.mime_type === 'video/mp4';
+      if (audio) {
+        if (!this.voice || preview) throw new BadRequestException('Envía el audio por separado.');
+        await this.voice.allowManual(companyId);
+      }
+      const kind=audio ? 'audio' : video ? 'video' : input.media.mime_type.startsWith('image/')?'image':'document';
+      content={type:kind,[kind]:{id:input.media.id,...(kind==='document'?{filename:input.media.filename}:{}),...(audio?{voice:true}:{}),...(preview?{caption:preview}:{})}};
       presentation.attachment={id:input.media.id,kind,filename:input.media.filename,mime_type:input.media.mime_type};
-      if(!preview)preview=input.media.filename;
+      if(!preview)preview=audio?'Mensaje de voz':input.media.filename;
     }else{
       if(!preview.trim()||preview.length>4096)throw new BadRequestException('Escribe un mensaje de hasta 4096 caracteres.');
       content={type:'text',text:{body:preview}};
@@ -437,10 +496,22 @@ export class WhatsappService {
     return this.deliver(to,content,preview,companyId,presentation);
   }
 
+  async recordVoice(companyId: string, file: {buffer:Buffer;originalname:string;mimetype:string}) {
+    if (!this.voice || !/^audio\/(webm|ogg|mp4|wav|mpeg)(;|$)/i.test(file.mimetype))
+      throw new BadRequestException('Grabación no admitida.');
+    const buffer = await this.voice.encode(companyId, file.buffer);
+    return {buffer, originalname: 'voz.ogg', mimetype: 'audio/ogg'};
+  }
+
+  async rememberVoice(company: string, messageId: string, mediaId: string, phoneId?: string) {
+    await this.voice?.transcribe(company, messageId, 'outbound',
+      () => this.downloadMedia(company, mediaId, phoneId, 16 * 1024 * 1024)).catch(() => '');
+  }
+
   async uploadMedia(companyId:string,file:{buffer:Buffer;originalname:string;mimetype:string}){
     this.platform.assertCompany(companyId);
-    const allowed=['application/pdf','image/jpeg','image/png','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
-    if(!allowed.includes(file.mimetype)||file.buffer.length>16*1024*1024)throw new BadRequestException('Usa PDF, imagen o documento de Office de hasta 16 MB.');
+    const allowed=['audio/ogg','application/pdf','image/jpeg','image/png','video/mp4','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
+    if(!allowed.includes(file.mimetype)||file.buffer.length>16*1024*1024)throw new BadRequestException('Usa MP4, PDF, imagen o documento de Office de hasta 16 MB.');
     if(file.mimetype.startsWith('image/')&&file.buffer.length>5*1024*1024)throw new BadRequestException('Las imágenes admiten hasta 5 MB.');
     const {token,phoneNumberId}=await this.resolveSendCredentials(companyId);
     const form=new FormData();form.append('messaging_product','whatsapp');form.append('file',new Blob([new Uint8Array(file.buffer)],{type:file.mimetype}),file.originalname);
@@ -448,15 +519,15 @@ export class WhatsappService {
     catch{throw new ServiceUnavailableException('WhatsApp no pudo recibir el archivo.');}
   }
 
-  async downloadMedia(companyId:string,mediaId:string,senderPhoneId?:string){
+  async downloadMedia(companyId:string,mediaId:string,senderPhoneId?:string,maxBytes=30*1024*1024){
     this.platform.assertCompany(companyId);
     if(!/^[a-zA-Z0-9_-]{1,300}$/.test(mediaId))throw new BadRequestException('Archivo no válido.');
     const {token}=await this.resolveSendCredentials(companyId, senderPhoneId);
     try{
-      const metadata=await axios.get(`https://graph.facebook.com/${this.version()}/${mediaId}`,{headers:{Authorization:`Bearer ${token}`},timeout:10000});
+      const metadata=await axios.get(`https://graph.facebook.com/${this.version()}/${mediaId}`,{headers:{Authorization:`Bearer ${token}`},maxRedirects:0,timeout:10000});
       const url=new URL(metadata.data.url);
       if(url.protocol!=='https:'||!['facebook.com','fbcdn.net','fbsbx.com','whatsapp.net'].some(domain=>url.hostname===domain||url.hostname.endsWith('.'+domain)))throw new Error();
-      const response=await axios.get(url.toString(),{headers:{Authorization:`Bearer ${token}`},responseType:'arraybuffer',maxContentLength:30*1024*1024,timeout:30000,maxRedirects:0});
+      const response=await axios.get(url.toString(),{headers:{Authorization:`Bearer ${token}`},responseType:'arraybuffer',maxContentLength:maxBytes,timeout:30000,maxRedirects:0});
       return Buffer.from(response.data);
     }catch{throw new ServiceUnavailableException('El archivo ya no está disponible para descargar en WhatsApp.');}
   }

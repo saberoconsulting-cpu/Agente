@@ -57,6 +57,7 @@ export function PlanSubscription({owner,onClose,onPaid,direct,renewing=false}: {
           <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
             <div className="rounded-xl bg-white px-2 py-2.5 ring-1 ring-slate-200"><p className="text-[11px] text-slate-500">Contactos</p><p className="font-bold text-sabero-navy">{parseInt(chosen.contactsShort,10)}</p></div>
             <div className="rounded-xl bg-white px-2 py-2.5 ring-1 ring-slate-200"><p className="text-[11px] text-slate-500">Imágenes</p><p className="font-bold text-sabero-navy">{parseInt(chosen.imagesShort,10)}</p></div>
+            {chosen.audios && <div className="rounded-xl bg-white px-2 py-2.5"><p className="text-[11px] text-slate-500">Audios transcritos</p><strong>{chosen.audios}</strong></div>}
           </div>
           <div className="mt-5"><CardBrands/><SecureNote className="mt-2.5"/></div>
         </div>

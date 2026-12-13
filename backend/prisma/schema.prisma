@@ -376,6 +376,7 @@ model OutboundWebhookDelivery {
 
 model AdminUser {
   passwordResetCodes PasswordResetCode[]
+  pushSubscriptions PushSubscription[]
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId String @map("company_id")
   email String @unique
@@ -385,6 +386,28 @@ model AdminUser {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
   @@map("admin_users")
+}
+
+model PushSubscription {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId String @map("company_id")
+  userId String @map("user_id") @db.Uuid
+  user AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint String @unique
+  p256dh String
+  auth String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@index([companyId], map: "push_subscriptions_company_idx")
+  @@map("push_subscriptions")
+}
+
+model PushNotificationEvent {
+  companyId String @map("company_id")
+  conversationId String @map("conversation_id") @db.Uuid
+  kind String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@id([companyId, conversationId, kind])
+  @@map("push_notification_events")
 }
 
 model PasswordResetCode {

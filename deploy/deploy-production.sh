@@ -11,6 +11,11 @@ DOMAIN_SUFFIX="${DOMAIN_SUFFIX:-saberoconsulting.com}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "=== $* ==="; }
+agent_compose() {
+  docker compose --env-file "$APP_DIR/.env.voice" \
+    -f "$APP_DIR/docker-compose.production.yml" \
+    -f "$APP_DIR/docker-compose.voice.yml" "$@"
+}
 
 [ -f "$PKG" ] || die "Package not found: $PKG"
 [ -f "$SHA" ] || die "Checksum file not found: $SHA"
@@ -26,7 +31,7 @@ mkdir -p "$APP_DIR"
 BACKUP_ENV="$(mktemp -d)"
 # The copy holds secrets: remove it however the script ends.
 trap 'rm -rf "$BACKUP_ENV"' EXIT
-for f in backend/.env.production backend/.env frontend/.env.production frontend/.env.local \
+for f in .env.voice backend/.env.production backend/.env frontend/.env.production frontend/.env.local \
          platform/.env platform/.env.runtime platform/.env.provisioner; do
   if [ -f "$APP_DIR/$f" ]; then mkdir -p "$BACKUP_ENV/$(dirname "$f")"; cp -a "$APP_DIR/$f" "$BACKUP_ENV/$f"; fi
 done
@@ -34,8 +39,26 @@ done
 
 step "3/8 Extracting code"
 tar -xzf "$PKG" -C "$APP_DIR"
+MISSING_MIGRATION_DIR="$APP_DIR/backend/prisma/migrations/0008_crm_message_view"
+if [ -d "$MISSING_MIGRATION_DIR" ] && [ ! -f "$MISSING_MIGRATION_DIR/migration.sql" ]; then
+  rmdir "$MISSING_MIGRATION_DIR" 2>/dev/null || die "Invalid 0008_crm_message_view migration directory contains unexpected files"
+fi
 cp -a "$BACKUP_ENV/." "$APP_DIR/" 2>/dev/null || true
 chmod +x "$APP_DIR/deploy/"*.sh 2>/dev/null || true
+
+# The voice token is isolated from Meta credentials and is never included in the package.
+if [ ! -f "$APP_DIR/.env.voice" ]; then
+  printf 'VOICE_TOKEN=%s\nWHISPER_MODEL=small\n' "$(openssl rand -hex 32)" > "$APP_DIR/.env.voice"
+  chmod 600 "$APP_DIR/.env.voice"
+fi
+VOICE_TOKEN_VALUE="$(sed -n 's/^VOICE_TOKEN=//p' "$APP_DIR/.env.voice" | head -1 | tr -d '\015')"
+[[ "$VOICE_TOKEN_VALUE" =~ ^[A-Za-z0-9_-]{32,}$ ]] || die "VOICE_TOKEN missing or invalid in .env.voice"
+if ! grep -q '^WHISPER_MODEL=' "$APP_DIR/.env.voice"; then
+  printf '\nWHISPER_MODEL=small\n' >> "$APP_DIR/.env.voice"
+fi
+chmod 600 "$APP_DIR/.env.voice"
+WHISPER_MODEL_VALUE="$(sed -n 's/^WHISPER_MODEL=//p' "$APP_DIR/.env.voice" | head -1 | tr -d '\015')"
+case "$WHISPER_MODEL_VALUE" in tiny|base|small) ;; *) die "WHISPER_MODEL must be tiny, base, or small" ;; esac
 
 # The agent env file lives outside the tarball (secrets). Accept it from /tmp on first deploy.
 if [ ! -f "$APP_DIR/backend/.env.production" ] && [ -f /tmp/backend.env.production ]; then
@@ -54,18 +77,21 @@ mv "$ENV_TMP" "$APP_DIR/backend/.env.production"
 for key in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME R2_ENDPOINT R2_REGION; do
   grep -q "^${key}=" "$APP_DIR/backend/.env.production" || echo "${key}=" >> "$APP_DIR/backend/.env.production"
 done
-# R2 values typed in the local backend/.env.production arrive as /tmp/r2.env.tmp: merge only those keys, then remove the copy.
-if [ -s /tmp/r2.env.tmp ]; then
-  for key in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME R2_ENDPOINT R2_REGION; do
-    value="$(grep -E "^${key}=" /tmp/r2.env.tmp | head -1 | cut -d= -f2- | tr -d '\015' || true)"
-    [ -n "$value" ] || continue
-    R2_TMP="$(mktemp "$APP_DIR/backend/.env.production.r2.XXXXXX")"
-    KEY="$key" VAL="$value" awk 'BEGIN{k=ENVIRON["KEY"];v=ENVIRON["VAL"]} index($0,k"=")==1{print k"="v;next} {print}' "$APP_DIR/backend/.env.production" > "$R2_TMP"
-    chmod --reference="$APP_DIR/backend/.env.production" "$R2_TMP"; chown --reference="$APP_DIR/backend/.env.production" "$R2_TMP"
-    mv "$R2_TMP" "$APP_DIR/backend/.env.production"
-  done
-fi
+if [ -s /tmp/r2.env.tmp ]; then die "Refusing to import R2 credentials; configure them directly on the server"; fi
 rm -f /tmp/r2.env.tmp
+env_value() {
+  local value
+  value="$(sed -n "s/^$1=//p" "$APP_DIR/backend/.env.production" | head -1 | tr -d '\015')"
+  value="${value#\"}"; value="${value%\"}"
+  value="${value#\'}"; value="${value%\'}"
+  printf '%s' "$value"
+}
+[ -n "$(env_value R2_BUCKET_NAME)" ] || die "R2_BUCKET_NAME is required for video uploads"
+[ -n "$(env_value R2_ACCESS_KEY_ID)" ] || die "R2_ACCESS_KEY_ID is required for video uploads"
+[ -n "$(env_value R2_SECRET_ACCESS_KEY)" ] || die "R2_SECRET_ACCESS_KEY is required for video uploads"
+if [ -z "$(env_value R2_ENDPOINT)" ] && [ -z "$(env_value R2_ACCOUNT_ID)" ]; then
+  die "R2_ENDPOINT or R2_ACCOUNT_ID is required for video uploads"
+fi
 # Frontend runtime env (proxy target is baked at build via compose args; this file satisfies env_file).
 [ -f "$APP_DIR/frontend/.env.production" ] || printf 'NEXT_PUBLIC_API_PROXY_TARGET=http://backend:3001\n' > "$APP_DIR/frontend/.env.production"
 
@@ -267,12 +293,23 @@ if [ ! -f "certbot/conf/live/$DOMAIN_LIVE/fullchain.pem" ]; then
   echo "No TLS certs yet — nginx running HTTP-only. Run certbot, then: cp nginx/default.conf.prod nginx/default.conf && docker compose -f docker-compose.production.yml exec nginx nginx -s reload"
 fi
 # Build first, apply additive migrations, then start the new application code.
-docker compose -f docker-compose.production.yml build backend worker frontend
-docker compose -f docker-compose.production.yml run --rm --no-deps backend npm run db:migrate:prod
+agent_compose config --quiet
+agent_compose build backend worker frontend voice
+agent_compose run --rm --no-deps backend npm run db:migrate:prod
 # Platform ledger tables (WhatsApp numbers) exist only in the shared default database, never in tenant databases.
-docker compose -f docker-compose.production.yml run --rm --no-deps backend npm run db:migrate:shared
+agent_compose run --rm --no-deps backend npm run db:migrate:shared
 docker compose -f platform/compose.yml run --rm --no-deps provisioner node src/migrate-agent-tenants.mjs sabero
-docker compose -f docker-compose.production.yml up -d
+agent_compose up -d voice
+voice_ready=0
+for i in {1..30}; do
+  if agent_compose exec -T voice python -c "import os,urllib.request; r=urllib.request.Request('http://127.0.0.1:8080/metrics',headers={'Authorization':'Bearer '+os.environ['VOICE_TOKEN']}); urllib.request.urlopen(r,timeout=3).read()" 2>/dev/null; then
+    voice_ready=1
+    break
+  fi
+  sleep 2
+done
+[ "$voice_ready" = 1 ] || die "voice service did not become ready"
+agent_compose up -d
 
 step "7/8 Wiring backend to the platform API"
 # Adds PLATFORM_* vars to backend/.env.production without touching existing values.
@@ -286,18 +323,19 @@ upsert PLATFORM_ADMIN_COMPANY_ID "sabero"
 upsert PLATFORM_ADMIN_EMAILS "$ADMIN_EMAIL"
 upsert PUBLIC_ACCESS_REQUESTS_ENABLED "true"
 # Recreate backend/worker so they pick up the new PLATFORM_* variables.
-docker compose -f docker-compose.production.yml up -d backend worker
+agent_compose up -d backend worker
 # nginx resolves upstream addresses at start; recreated containers get new IPs, so reload it or the site answers 502.
 sleep 8
-docker compose -f docker-compose.production.yml restart nginx
+agent_compose restart nginx
 
 step "8/8 Health checks"
 sleep 10
 docker compose -f platform/compose.yml exec -T platform node -e 'fetch("http://127.0.0.1:3010/health", {signal: AbortSignal.timeout(10000)}).then(r => {if (!r.ok) process.exit(1); console.log("platform OK");}).catch(() => process.exit(1))' || die "platform health failed"
-docker compose -f docker-compose.production.yml exec -T backend node -e 'fetch("http://127.0.0.1:3001/api/v1/health", {signal: AbortSignal.timeout(10000)}).then(r => {if (!r.ok) process.exit(1); console.log("agent OK");}).catch(() => process.exit(1))' || die "agent health failed"
+agent_compose exec -T backend node -e 'fetch("http://127.0.0.1:3001/api/v1/health", {signal: AbortSignal.timeout(10000)}).then(r => {if (!r.ok) process.exit(1); console.log("agent OK");}).catch(() => process.exit(1))' || die "agent health failed"
+agent_compose exec -T backend node -e 'fetch(process.env.VOICE_URL+"/metrics",{headers:{Authorization:"Bearer "+process.env.VOICE_TOKEN},signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)process.exit(1);console.log("voice OK")}).catch(()=>process.exit(1))' || die "voice health failed"
 
 if [ "${VERIFY_KNOWLEDGE_DELETION:-0}" = "1" ]; then
-  docker compose -f docker-compose.production.yml exec -T backend node scripts/verify-knowledge-deletion.cjs
+  agent_compose exec -T backend node scripts/verify-knowledge-deletion.cjs
 fi
 
 step "Housekeeping"

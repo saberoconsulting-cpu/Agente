@@ -30,6 +30,7 @@ import { OpportunitiesModule } from './opportunities/opportunities.module';
 import { PrismaModule } from '../infrastructure/prisma/prisma.module';
 import { PlatformModule } from './platform/platform.module';
 import { TenancyModule } from './tenancy/tenancy.module';
+import { PushModule } from './push/push.module';
 
 @Module({
   imports: [
@@ -63,6 +64,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     CalendarModule,
     FollowupsModule,
     OpportunitiesModule,
+    PushModule,
   ],
   controllers: [HealthController],
 })

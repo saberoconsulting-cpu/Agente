@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { TenantService } from '../../tenancy/tenant.service';
 import { tenantContext } from '../../tenancy/tenant-context';
@@ -44,9 +45,20 @@ export class WhatsappEventsService {
     }
   }
 
+  async queueSentVoice(company: string, phone: string, contact: string, message: string, media: string) {
+    // Use the same FIFO key as the customer's next message. Only IDs go into this queue.
+    await this.queue.enqueue([{
+      event_key: createHash('sha256').update(JSON.stringify(['sentVoice',company,message])).digest('hex'),
+      field: 'messages', phone_number_id: phone, payload: {
+        field: 'messages', sentVoice: {company,message,media},
+        value: {metadata:{phone_number_id:phone}, messages:[{from:contact,type:'audio'}]},
+      },
+    }]);
+  }
+
   /** Worker side: claims a batch and processes it with bounded concurrency. Returns how many events were claimed. */
-  async drain(batch = 50, concurrency = 8): Promise<number> {
-    const claimed = await this.queue.claim(batch);
+  async drain(batch = 50, concurrency = 8, audioOnly?: boolean): Promise<number> {
+    const claimed = await this.queue.claim(batch, audioOnly);
     let next = 0;
     const lane = async () => {
       while (next < claimed.length) await this.settle(claimed[next++]);
@@ -84,6 +96,7 @@ export class WhatsappEventsService {
       await handler.handle({
         companyId, connections: connections.map(({ id, phone_number_id, waba_id }) => ({ id, phone_number_id, waba_id })),
         field: event.field, entryId: event.entry_id, time: event.time ?? Math.floor(Date.now() / 1000), value: event.value, inboundEventId: event.inbound_event_id,
+        ...(event.sentVoice ? { sentVoice: event.sentVoice } : {}),
       });
       if (phoneNumberId) await this.connections.markActivity(companyId, phoneNumberId);
     });

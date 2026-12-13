@@ -257,6 +257,7 @@ function Plans({ go }: { go: PublicGo }) {
                 <ul className={`mb-6 mt-5 grid gap-4 border-t pt-5 text-sm leading-5 ${plan.highlight ? 'border-white/15' : 'border-slate-100'}`}>
                   <li className="flex items-start gap-2.5"><Users aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${plan.highlight ? 'text-sabero-cyan' : 'text-sabero-electric'}`} /><span className="font-semibold">{plan.contacts}</span></li>
                   <li className="flex items-start gap-2.5"><ImageIcon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${plan.highlight ? 'text-sabero-cyan' : 'text-sabero-electric'}`} /><span className="font-semibold">{plan.images}</span></li>
+                  {plan.audios && <li>{plan.audios} audios transcritos {plan.id==='trial'?'durante la prueba':'al mes'}</li>}
                   <li className="flex items-start gap-2.5"><LifeBuoy aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${plan.highlight ? 'text-sabero-cyan' : 'text-sabero-electric'}`} /><div><p className="font-semibold">{plan.support.title}</p><p className={`mt-1 text-xs leading-5 ${plan.highlight ? 'text-blue-100' : 'text-slate-600'}`}>{plan.support.detail}</p></div></li>
                 </ul>
                 <div className="mt-auto">

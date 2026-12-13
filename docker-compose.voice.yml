@@ -1,0 +1,43 @@
+services:
+  backend:
+    networks:
+      voice_private: {}
+    environment: &voice_env
+      VOICE_TOKEN: ${VOICE_TOKEN:?Set VOICE_TOKEN}
+      VOICE_URL: http://voice:8080
+    depends_on:
+      voice:
+        condition: service_healthy
+  worker:
+    networks:
+      voice_private: {}
+    environment: *voice_env
+    depends_on:
+      voice:
+        condition: service_healthy
+  voice:
+    build:
+      context: ./voice
+      args:
+        MODEL: ${WHISPER_MODEL:-small}
+    environment:
+      VOICE_TOKEN: ${VOICE_TOKEN:?Set VOICE_TOKEN}
+    networks: [voice_private]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; r=urllib.request.Request('http://127.0.0.1:8080/metrics',headers={'Authorization':'Bearer '+os.environ['VOICE_TOKEN']}); urllib.request.urlopen(r,timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 2500m
+    pids_limit: 100
+networks:
+  voice_private:
+    internal: true

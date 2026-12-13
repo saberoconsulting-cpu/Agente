@@ -12,3 +12,24 @@ describe('Optional company appointments', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 });
+
+it('does not expose private video storage keys in agent settings', async () => {
+  const db = {
+    query: jest.fn(async (sql: string) => {
+      if (sql.includes('company_agent_settings')) return { rows: [{ company_id: 'company-a' }] };
+      if (sql.includes('negotiation_policies')) return {
+        rows: [{ policy_key: 'agent_videos', policy_text: JSON.stringify([{
+          id: 'video-a', title: 'Tour', description: 'Sala', when: 'Cuando lo pidan',
+          storage_key: 'company-a/agent-videos/00000000-0000-4000-8000-000000000001.mp4',
+        }]), active: true }],
+      };
+      return { rows: [] };
+    }),
+  };
+  const service = new AgentSettingsService(db as any);
+
+  const result = await service.get('company-a');
+
+  expect(result.policies[0].policy_text).toBe('[]');
+  expect(JSON.stringify(result)).not.toContain('storage_key');
+});

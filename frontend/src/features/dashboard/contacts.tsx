@@ -1,12 +1,15 @@
 'use client';
 
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Bot, CalendarClock, Check, ChevronLeft, ChevronRight, Download, FileText, Hand, MessageCircle, MoreHorizontal, Paperclip, RefreshCw, Search, Send, Sparkles, Users, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bot, CalendarClock, Check, ChevronLeft, ChevronRight, Download, FileText, Hand, MessageCircle, MoreHorizontal, Paperclip, RefreshCw, Search, Send, Sparkles, Users, Video, X } from 'lucide-react';
 import { apiBase, apiRequest, authFetch, getToken, SessionUser } from '@/lib/api';
 import { RecordPermissions, DeleteRecordButton } from '@/components/list-controls';
 import { Button } from '@/components/ui';
 import { useActionConfirmation, useUnsavedChanges } from '@/components/action-confirmation';
 import styles from './contacts.module.css';
+import { MessageText } from './message-text';
+import { VoicePlayer } from './voice-player';
+import { VoiceRecorder } from './voice-recorder';
 import { MessageDelivery } from '@/components/message-delivery';
 
 type Attention={mode:'auto'|'human';assignee_id?:string};
@@ -15,6 +18,7 @@ type Message={delivery_status?:string;delivery_status_at?:string;provider_messag
 type Activity={id:string;activity_type:string;content:string;created_at:string};
 type Workspace={interventions?:{id:string;action:string;created_at:string;actor_email?:string}[];contact:Contact&{created_at:string};conversation_id:string|null;conversations:{id:string;created_at:string;attention:Attention}[];attention:Attention;opportunity:null|{id:string;stage:string;assignee_id?:string;next_action?:string;service_interest?:string;activities:Activity[];score_signals?:{classification_reason?:string;manual_stage?:boolean}};meetings:{id:string;title:string;start_time:string;end_time:string;status:string;meet_link?:string}[];followups:{id:string;message:string;scheduled_at:string;status:string}[];configuration:{mode:'services'|'products';stages:{id:string;label:string}[]};calendar:{enabled:boolean;connected:boolean;timezone:string};first_contact_at:string;last_contact_at:string|null;window_open:boolean};
 type Template={name:string;language:string;header_image_ready?:boolean;components:{type:string;text?:string;format?:string;buttons?:{url?:string}[]}[]};
+type SavedVideo={id:string;title:string;description:string;when:string;url?:string;uploaded:boolean};
 const stageLabels:Record<string,string>={nuevo:'Nuevo',calificado:'En conversación',interesado:'Interesado',seguimiento:'En seguimiento',reunion_propuesta:'Reunión pendiente',reunion_agendada:'Reunión agendada',propuesta_enviada:'Propuesta enviada',propuesta:'Negociación',ganado:'Cliente ganado',perdido:'Perdido',reservado:'Reservado',pagado:'Pagado',en_envio:'En envío'};
 const stageColor=(stage:string)=>['ganado','pagado'].includes(stage)?'green':['perdido'].includes(stage)?'gray':['reunion_propuesta','seguimiento','reservado'].includes(stage)?'amber':['reunion_agendada','en_envio'].includes(stage)?'teal':'blue';
 const date=(value?:string|null)=>value?new Date(value).toLocaleString('es-PE',{timeZone:'America/Lima',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'Sin mensajes';
@@ -26,9 +30,11 @@ function zonedTime(value:string,timezone:string){
   const rendered=Date.parse(`${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}Z`);
   return new Date(guess.getTime()-(rendered-guess.getTime())).toISOString();
 }
-function mergeMessages(previous:Message[],incoming:Message[]){return [...new Map([...previous,...incoming].map(item=>[item.id,item])).values()].sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));}
+function mergeMessages(previous:Message[],incoming:Message[]){const items=new Map(previous.map(item=>[item.id,item]));
+  for(const item of incoming)items.set(item.id,item);
+  return [...items.values()].sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));}
 
-export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
+export function Contacts({onOpportunity,manualAudio}:{manualAudio?:boolean;onOpportunity?:(id:string)=>void}){
   const { confirmDiscard } = useActionConfirmation();
   const user=useContext(RecordPermissions);
   const canOperate=!!user&&['owner','admin'].includes(user.role);
@@ -36,14 +42,16 @@ export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
   const [search,setSearch]=useState(''),[stageFilter,setStageFilter]=useState(''),[assigneeFilter,setAssigneeFilter]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
   const [page,setPage]=useState(1),[total,setTotal]=useState(0),[pages,setPages]=useState(1);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  const [queued,setQueued]=useState<string|null>(null);
   const [selected,setSelected]=useState<string|null>(null),[workspace,setWorkspace]=useState<Workspace|null>(null),[messages,setMessages]=useState<Message[]>([]),[cursor,setCursor]=useState<string|null>(null),[conversationId,setConversationId]=useState('');
   const [draft,setDraft]=useState(''),[attachment,setAttachment]=useState<{id:string;filename:string}|null>(null);
   const [templates,setTemplates]=useState<Template[]>([]),[showTemplates,setShowTemplates]=useState(false),[templateKey,setTemplateKey]=useState(''),[parameters,setParameters]=useState<string[]>([]);
+  const [savedVideos,setSavedVideos]=useState<SavedVideo[]>([]),[showSavedVideos,setShowSavedVideos]=useState(false),[videosLoading,setVideosLoading]=useState(false);
   const [note,setNote]=useState(''),[nextAction,setNextAction]=useState(''),[followupText,setFollowupText]=useState(''),[followupDate,setFollowupDate]=useState('');
   const [meetingDate,setMeetingDate]=useState(''),[duration,setDuration]=useState('30'),[meetingEmail,setMeetingEmail]=useState(''),[calendars,setCalendars]=useState<{id:string;label:string}[]>([]),[calendarId,setCalendarId]=useState('');
   const [mobileInfo,setMobileInfo]=useState(false);
   const [calendarIssue,setCalendarIssue]=useState('');
-  const hasContactDraft=Boolean(draft.trim()||attachment||note.trim()||nextAction.trim()||followupText.trim()||followupDate||meetingDate||templateKey||parameters.some(value=>value.trim()));
+  const hasContactDraft=Boolean(queued||draft.trim()||attachment||note.trim()||nextAction.trim()||followupText.trim()||followupDate||meetingDate||templateKey||parameters.some(value=>value.trim()));
   useUnsavedChanges('contact-workspace', hasContactDraft);
   const composerRef=useRef<HTMLTextAreaElement>(null);
   const uploadRef=useRef<HTMLInputElement>(null),bottom=useRef<HTMLDivElement>(null),pendingSend=useRef<{signature:string;id:string}|null>(null),meetingRequest=useRef<{signature:string;id:string}|null>(null);
@@ -64,7 +72,7 @@ export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
     return result;
   },[]);
   useEffect(()=>{
-    setWorkspace(null);setMessages([]);setCursor(null);setConversationId('');setDraft('');setAttachment(null);setNote('');setNextAction('');setShowTemplates(false);setTemplateKey('');setMeetingDate('');setCalendars([]);setCalendarId('');setCalendarIssue('');setFollowupDate('');setFollowupText('');setMobileInfo(false);setError('');setNotice('');pendingSend.current=null;
+    setQueued(null);setWorkspace(null);setMessages([]);setCursor(null);setConversationId('');setDraft('');setAttachment(null);setNote('');setNextAction('');setShowTemplates(false);setShowSavedVideos(false);setSavedVideos([]);setTemplateKey('');setMeetingDate('');setCalendars([]);setCalendarId('');setCalendarIssue('');setFollowupDate('');setFollowupText('');setMobileInfo(false);setError('');setNotice('');pendingSend.current=null;
     if(!selected)return;
     let active=true;
     refreshWorkspace(selected).then(async result=>{
@@ -91,15 +99,37 @@ export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
   async function changeAttention(){
     if(!selected||!workspace)return;
     const taking=workspace.attention.mode==='auto';
-    if(!taking&&hasContactDraft&&!await confirmDiscard())return;
+    if(!taking&&!await confirmDiscard())return;
     const changed=await action(()=>apiRequest(`/leads/${selected}/attention`,{method:'PATCH',body:JSON.stringify({mode:taking?'human':'auto'})}),taking?'Ahora respondes tú. La IA está pausada para este contacto.':'La IA atenderá los próximos mensajes.');
   }
   const template=templates.find(item=>`${item.name}:${item.language}`===templateKey);
   const templateBody=template?.components.find(item=>item.type==='BODY')?.text||'';
   const templateCount=Math.max(0,...[...templateBody.matchAll(/\{\{(\d+)\}\}/g)].map(match=>Number(match[1])));
   async function fetchTemplates(){setShowTemplates(true);await action(async()=>{const result=await apiRequest<Template[]>('/leads/templates');setTemplates(result.filter(item=>!item.components.some(component=>(component.type==='HEADER'&&(component.format==='IMAGE'?!item.header_image_ready:(component.format!=='TEXT'||/\{\{/.test(component.text||''))))||(component.type==='BUTTONS'&&component.buttons?.some(button=>/\{\{/.test(button.url||''))))));});}
+  async function fetchSavedVideos(){
+    setShowSavedVideos(true);setVideosLoading(true);setError('');
+    try { const result=await apiRequest<{videos:SavedVideo[]}>('/agent-settings/videos');setSavedVideos(result.videos); }
+    catch(err){setError(errorText(err));}
+    finally{setVideosLoading(false);}
+  }
+  async function sendSavedVideo(video:SavedVideo){
+    if(!selected||!canWrite||!workspace?.window_open)return;
+    const payload={video_id:video.id};
+    const signature=JSON.stringify(payload);if(pendingSend.current?.signature!==signature)pendingSend.current={signature,id:crypto.randomUUID()};
+    await action(async()=>{
+      await apiRequest(`/leads/${selected}/messages`,{method:'POST',body:JSON.stringify({...payload,request_id:pendingSend.current!.id})});
+      pendingSend.current=null;setShowSavedVideos(false);
+      const page=await apiRequest<{items:Message[]}>(`/leads/${selected}/messages?conversation_id=${encodeURIComponent(conversationId)}`);
+      setMessages(old=>mergeMessages(old,page.items));setTimeout(()=>bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'}),100);
+    },`Video "${video.title}" enviado.`);
+  }
   async function send(event:React.FormEvent){
     event.preventDefault();if(!selected||!canWrite||blocked)return;
+    if(!template&&!attachment){
+      setQueued(draft.trim());setDraft('');setNotice('');setError('');
+      setTimeout(()=>bottom.current?.scrollIntoView({block:'nearest'}),50);
+      return;
+    }
     const payload={...(template?{template_name:template.name,language:template.language,parameters}:{}),...(!template?{text:draft,...(attachment?{media_id:attachment.id}:{})}:{})};
     const signature=JSON.stringify(payload);if(pendingSend.current?.signature!==signature)pendingSend.current={signature,id:crypto.randomUUID()};
     await action(async()=>{
@@ -108,8 +138,26 @@ export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
       const page=await apiRequest<{items:Message[]}>(`/leads/${selected}/messages?conversation_id=${encodeURIComponent(conversationId)}`);setMessages(old=>mergeMessages(old,page.items));setTimeout(()=>bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'}),100);
     },'WhatsApp confirmó la recepción del mensaje para enviarlo.');
   }
+  const voiceUpload=useRef<{request:string;media:string}|null>(null);
+
+  async function sendVoice(file:File,request:string){
+    if(!selected || !canWrite || busy || !workspace?.window_open) return false;
+    return action(async()=>{
+      if(voiceUpload.current?.request!==request){
+        const form=new FormData();
+        form.append('file',file);
+        const response=await authFetch(`${apiBase()}/leads/${selected}/media`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':getToken()||''},body:form});
+        const result=await response.json();
+        if(!response.ok || !result.id)throw new Error(result.message||'No se pudo preparar el audio.');
+        voiceUpload.current={request,media:result.id};
+      }
+      await apiRequest(`/leads/${selected}/messages`,{method:'POST',body:JSON.stringify({request_id:request,media_id:voiceUpload.current.media})});
+      const page=await apiRequest<{items:Message[]}>(`/leads/${selected}/messages?conversation_id=${encodeURIComponent(conversationId)}`);
+      if(activeRef.current===selected)setMessages(old=>mergeMessages(old,page.items));
+    },'WhatsApp recibió el audio.');
+  }
   async function upload(file:File){if(!selected)return;await action(async()=>{const form=new FormData();form.append('file',file);const response=await authFetch(`${apiBase()}/leads/${selected}/media`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':getToken()||''},body:form});const result=await response.json();if(!response.ok)throw new Error(result.message||'No se pudo adjuntar el archivo.');setAttachment(result);});}
-  async function download(message:Message){if(!selected)return;await action(async()=>{const response=await authFetch(`${apiBase()}/leads/${selected}/attachments/${message.id}?conversation_id=${encodeURIComponent(conversationId)}`,{credentials:'include'});if(!response.ok)throw new Error('El archivo no está disponible en WhatsApp.');const url=URL.createObjectURL(await response.blob());const anchor=document.createElement('a');anchor.href=url;anchor.download=message.presentation?.attachment?.filename||'Archivo';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});}
+  async function download(message:Message){if(!selected)return;await action(async()=>{const response=await authFetch(`${apiBase()}/leads/${selected}/attachments/${message.id}?conversation_id=${encodeURIComponent(conversationId)}`,{credentials:'include'});if(!response.ok)throw new Error('El archivo no está disponible en WhatsApp.');const url=URL.createObjectURL(await response.blob());const anchor=document.createElement('a');anchor.href=url;anchor.download=message.presentation?.attachment?.filename||(message.message_type==='audio'?'audio.ogg':'Archivo');anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});}
   async function openCalendar(){
     if(!selected)return;
     const contactId=selected;
@@ -130,7 +178,7 @@ export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
   async function closeContact(){if(!await confirmDiscard())return;setSelected(null);}
 
   const stages=workspace?.configuration.stages||Object.entries(stageLabels).map(([id,label])=>({id,label}));
-  const blocked=busy||!canWrite||(!workspace?.window_open&&!template)||(!template&&!draft.trim()&&!attachment)||(!!template&&parameters.filter(value=>value?.trim()).length!==templateCount);
+  const blocked=!!queued||busy||!canWrite||(!workspace?.window_open&&!template)||(!template&&!draft.trim()&&!attachment)||(!!template&&parameters.filter(value=>value?.trim()).length!==templateCount);
   return <div className={styles.page}>
     {!selected?<>
       <header className={styles.heading}><div><div className={styles.eyebrow}><span/> TU CENTRO DE ATENCIÓN</div><h2>Cada conversación, una oportunidad<span>.</span></h2><p>Tu agente atiende. Tu equipo acompaña cuando hace falta.</p></div><Button variant="ghost" disabled={busy||loading} onClick={()=>void action(loadList)}><RefreshCw size={15}/>Actualizar</Button></header>
@@ -146,18 +194,44 @@ export function Contacts({onOpportunity}:{onOpportunity?:(id:string)=>void}){
       {!workspace?<p className={styles.empty} role="status">Cargando conversación e información comercial…</p>:<div className={styles.workspace}>
         <section className={styles.chat} aria-label="Conversación del contacto"><header className={styles.chatHeader}><button className={styles.chatBack} aria-label="Volver a contactos" title="Volver a contactos" onClick={()=>void closeContact()}><ArrowLeft size={20}/></button><ContactAvatar contact={workspace.contact}/><div><h3>{workspace.contact.name||'Contacto de WhatsApp'}</h3><p>+{workspace.contact.whatsapp_number.replace(/^\+/,'')} <span>· WhatsApp</span></p></div><Button variant="ghost" className={styles.chatRefresh} aria-label="Actualizar historial" title="Actualizar historial" disabled={busy} onClick={()=>void action(async()=>{await refreshWorkspace(selected);if(conversationId){const page=await apiRequest<{items:Message[]}>(`/leads/${selected}/messages?conversation_id=${conversationId}`);setMessages(old=>mergeMessages(old,page.items));}})}><RefreshCw size={16}/></Button><button className={styles.infoToggle} onClick={()=>setMobileInfo(!mobileInfo)} aria-label="Mostrar información comercial"><MoreHorizontal size={21}/></button></header>
           <div className={styles.attention} data-mode={workspace.attention.mode}><span>{workspace.attention.mode==='auto'?<Bot size={16}/>:<Hand size={16}/>}<strong>{workspace.attention.mode==='auto'?'El agente está atendiendo':'Atención humana activa'}</strong></span>{canOperate&&latest&&<button disabled={busy||(workspace.attention.mode==='human'&&!current)} onClick={()=>void changeAttention()} >{workspace.attention.mode==='auto'?'Tomar conversación':current?'Devolver a IA':'En atención por otro asesor'}</button>}</div>
-          {workspace.conversations.length>1&&<label className={styles.conversationSelect}>Historial<select aria-label="Elegir conversación" value={conversationId} onChange={e=>setConversationId(e.target.value)}>{workspace.conversations.map((item,index)=><option key={item.id} value={item.id}>{index===0?'Conversación actual':'Conversación anterior'} · {date(item.created_at)}</option>)}</select></label>}
-          <div className={styles.messages} role="log" aria-label="Historial de mensajes" aria-live="polite" aria-relevant="additions">{cursor&&<button className={styles.older} disabled={busy} onClick={()=>void older()}>Cargar mensajes anteriores</button>}{messages.length===0&&<p className={styles.empty}>No hay mensajes en esta conversación todavía.</p>}{messages.map(message=><article key={message.id} className={`${styles.message} ${message.direction==='outbound'?styles.outbound:''} ${message.presentation?.sender==='human'?styles.humanMessage:''}`}><span className={styles.messageSender}>{message.direction==='inbound'?<Users size={11}/>:message.presentation?.sender==='human'?<Hand size={11}/>:<Bot size={12}/>} {message.direction==='inbound'?workspace.contact.name||'Cliente':message.presentation?.sender==='human'?`Asesor · ${message.presentation.sender_name||'Tu equipo'}`:'Agente de IA'}</span>{message.text_body&&<p>{message.text_body}</p>}{message.presentation?.attachment&&<button className={styles.attachment} disabled={busy} onClick={()=>void download(message)}><FileText size={19}/><span>{message.presentation.attachment.filename||`Archivo ${message.presentation.attachment.kind}`}</span><Download size={15}/></button>}{!message.text_body&&!message.presentation?.attachment&&<p className={styles.mediaFallback}>Mensaje de tipo {message.message_type}</p>}<time>{date(message.created_at)}{message.direction==='outbound'&&<MessageDelivery status={message.delivery_status} confirmedSend={!!message.provider_message_id} at={message.delivery_status_at}/>}</time></article>)}<div ref={bottom}/></div>
-          <form className={styles.composer} onSubmit={e=>void send(e)}>
+          {workspace.conversations.length>1&&<label className={styles.conversationSelect}>Historial<select disabled={!!queued} aria-label="Elegir conversación" value={conversationId} onChange={e=>setConversationId(e.target.value)}>{workspace.conversations.map((item,index)=><option key={item.id} value={item.id}>{index===0?'Conversación actual':'Conversación anterior'} · {date(item.created_at)}</option>)}</select></label>}
+          <div className={styles.messages} role="log" aria-label="Historial de mensajes" aria-live="polite" aria-relevant="additions">{cursor&&<button className={styles.older} disabled={busy} onClick={()=>void older()}>Cargar mensajes anteriores</button>}{messages.length===0&&<p className={styles.empty}>No hay mensajes en esta conversación todavía.</p>}{messages.map(message=><article key={message.id} className={`${styles.message} ${message.direction==='outbound'?styles.outbound:''} ${message.presentation?.sender==='human'?styles.humanMessage:''}`}><span className={styles.messageSender}>{message.direction==='inbound'?<Users size={11}/>:message.presentation?.sender==='human'?<Hand size={11}/>:<Bot size={12}/>} {message.direction==='inbound'?workspace.contact.name||'Cliente':message.presentation?.sender==='human'?`Asesor · ${message.presentation.sender_name||'Tu equipo'}`:'Agente de IA'}</span>{message.message_type==='audio'&&message.presentation?.attachment&&<VoicePlayer lead={selected} chat={conversationId} id={message.id} createdAt={message.created_at} mime={message.presentation.attachment.mime_type}/>}{message.text_body&&<p>{message.text_body}</p>}
+            {message.message_type!=='audio'&&message.presentation?.attachment&&<button className={styles.attachment} disabled={busy} onClick={()=>void download(message)}><FileText size={19}/><span>{message.presentation.attachment.filename||`Archivo ${message.presentation.attachment.kind}`}</span><Download size={15}/></button>}{!message.text_body&&!message.presentation?.attachment&&<p className={styles.mediaFallback}>Mensaje de tipo {message.message_type}</p>}<time>{date(message.created_at)}{message.direction==='outbound'&&<MessageDelivery status={message.delivery_status} confirmedSend={!!message.provider_message_id} at={message.delivery_status_at}/>}</time></article>)}{queued&&<article className={`${styles.message} ${styles.outbound} ${styles.humanMessage}`}>
+              <MessageText text={queued} cancel={()=>setQueued(null)} send={async text=>{
+                if(!canWrite||!workspace.window_open){setQueued(null);setDraft(text);setError('La atención cambió. El mensaje no se envió.');return;}
+                const signature=JSON.stringify({text});
+                if(pendingSend.current?.signature!==signature)pendingSend.current={signature,id:crypto.randomUUID()};
+                const id=pendingSend.current.id;
+                try{
+                  await apiRequest(`/leads/${selected}/messages`,{method:'POST',body:JSON.stringify({text,request_id:id})});
+                  if(activeRef.current!==selected)return;
+                  pendingSend.current=null;setQueued(null);
+                  const page=await apiRequest<{items:Message[]}>(`/leads/${selected}/messages?conversation_id=${encodeURIComponent(conversationId)}`);
+                  if(activeRef.current===selected)setMessages(old=>mergeMessages(old,page.items));
+                }catch(err){
+                  if(activeRef.current!==selected)return;
+                  if(pendingSend.current?.id===id)setDraft(text);
+                  setQueued(null);setError(errorText(err));
+                }
+              }}/>
+            </article>}<div ref={bottom}/></div>
+          {queued?<div className={styles.composerHint}>Mantén abierto el chat hasta el envío.</div>:<form className={styles.composer} onSubmit={e=>void send(e)}>
             {canWrite&&<div className={styles.manualCaption}><Hand size={14}/><strong>Respondes tú</strong><span>IA pausada para este contacto</span></div>}
             {!canWrite?<div className={styles.composerHint}>{!canOperate?'Tu acceso permite consultar este historial.':!latest?'Estás consultando una conversación anterior.':workspace.attention.mode==='auto'?<><Sparkles size={15}/>La IA sigue atendiendo. Toma la conversación cuando quieras responder.</>:'Otro asesor está atendiendo este contacto.'}</div>:<>
               {!workspace.window_open&&<p className={styles.windowNotice}>La ventana de atención está cerrada. Para escribir, selecciona una plantilla aprobada.</p>}
               {showTemplates&&<div className={styles.templateBox}><label>Plantilla aprobada<select aria-label="Plantilla aprobada" value={templateKey} onChange={e=>{setTemplateKey(e.target.value);setParameters([]);}}><option value="">Selecciona una plantilla</option>{templates.map(item=><option key={`${item.name}:${item.language}`} value={`${item.name}:${item.language}`}>{item.name} · {item.language}{item.header_image_ready?' · con imagen':''}</option>)}</select></label>{templates.length===0&&<small>No hay plantillas disponibles. Créalas en Plantillas y espera la aprobación de Meta.</small>}{template&&<><span className={styles.previewLabel}>Así lo verá el cliente</span><p className={styles.templatePreview}>{templateBody.replace(/\{\{(\d+)\}\}/g,(_,index)=>parameters[Number(index)-1]||`[${index}]`)}</p>{Array.from({length:templateCount},(_,index)=><input key={index} aria-label={`Valor ${index+1} de plantilla`} placeholder={`Valor ${index+1}`} value={parameters[index]||''} maxLength={1000} onChange={e=>setParameters(old=>Array.from({length:templateCount},(_,i)=>i===index?e.target.value:old[i]||''))}/>)}</>}</div>}
               {attachment&&<div className={styles.attached}><FileText size={15}/>{attachment.filename}<button type="button" aria-label="Quitar archivo adjunto" onClick={()=>setAttachment(null)}><X size={14}/></button></div>}
-              {!template&&<textarea ref={composerRef} onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(!blocked)event.currentTarget.form?.requestSubmit();}}} aria-label="Mensaje al cliente" placeholder={workspace.window_open?'Escribe tu respuesta…':'Ventana cerrada: elige una plantilla para poder escribir'} maxLength={4096} disabled={busy||!workspace.window_open} value={draft} onChange={e=>setDraft(e.target.value)}/>}
-              <div className={styles.composerTools}><input ref={uploadRef} type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value='';}}/><button type="button" aria-label="Adjuntar documento o imagen" disabled={busy||!workspace.window_open||!!template} onClick={()=>uploadRef.current?.click()}><Paperclip size={17}/></button><button type="button" disabled={busy} onClick={()=>showTemplates?(setShowTemplates(false),setTemplateKey('')):void fetchTemplates()}>Plantillas</button><span>Enter para enviar / Shift + Enter: nueva línea. Solo el mensaje se envía al cliente</span><Button type="submit" disabled={blocked}><Send size={15}/>Enviar</Button></div>
+              {showSavedVideos&&!template&&<div className={styles.savedVideos} role="region" aria-label="Videos guardados para envío manual">
+                {videosLoading?<p role="status">Cargando biblioteca…</p>:savedVideos.length?savedVideos.map(video=><button type="button" key={video.id} disabled={busy||!canWrite||!workspace.window_open} onClick={()=>void sendSavedVideo(video)}><span><strong>{video.title}</strong><small>{video.description||video.when}</small></span><span>Enviar</span></button>):<p>No hay videos guardados. Configúralos en Ajustes del agente → Biblioteca de videos.</p>}
+              </div>}
+              {!template&&<div className={styles.whatsappComposer}>
+                {canWrite&&workspace.window_open&&<button type="button" className={styles.videoComposerButton} aria-label={showSavedVideos?'Cerrar videos guardados':'Elegir video guardado'} title={showSavedVideos?'Cerrar videos guardados':'Elegir video guardado'} disabled={busy} onClick={()=>showSavedVideos?setShowSavedVideos(false):void fetchSavedVideos()}><Video size={20}/></button>}
+                <textarea ref={composerRef} onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(!blocked)event.currentTarget.form?.requestSubmit();}}} aria-label="Mensaje al cliente" placeholder={workspace.window_open?'Escribe tu respuesta…':'Ventana cerrada: elige una plantilla para poder escribir'} maxLength={4096} disabled={busy||!workspace.window_open} value={draft} onChange={e=>setDraft(e.target.value)}/>
+                {manualAudio&&workspace.window_open&&<VoiceRecorder key={conversationId} compact busy={busy} send={sendVoice}/>}
+              </div>}
+              <div className={styles.composerTools}><input ref={uploadRef} type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.mp4,.doc,.docx,.xls,.xlsx" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value='';}}/><button type="button" aria-label="Adjuntar archivo, imagen o video" disabled={busy||!workspace.window_open||!!template} onClick={()=>uploadRef.current?.click()}><Paperclip size={17}/></button><button type="button" disabled={busy} onClick={()=>showTemplates?(setShowTemplates(false),setTemplateKey('')):void fetchTemplates()}>Plantillas</button><span>Enter para enviar / Shift + Enter: nueva línea. Solo el mensaje se envía al cliente</span><Button type="submit" disabled={blocked}><Send size={15}/>Enviar</Button></div>
             </>}
-          </form>
+          </form>}
         </section>
         <aside className={`${styles.information} ${mobileInfo?styles.showInfo:''}`} aria-label="Información comercial"><header><h3>Información comercial</h3><button className={styles.infoToggle} aria-label="Cerrar información comercial" onClick={()=>setMobileInfo(false)}><X size={19}/></button></header>
           <div className={styles.field}><label>Estado comercial<select aria-label="Estado comercial del contacto" value={workspace.opportunity?.stage||'nuevo'} disabled={!canOperate||busy} onChange={e=>void action(()=>apiRequest(`/leads/${selected}/stage`,{method:'PATCH',body:JSON.stringify({stage:e.target.value})}),'Estado actualizado también en Oportunidades.')}>{stages.map(stage=><option key={stage.id} value={stage.id}>{stageLabels[stage.id]||stage.label}</option>)}</select></label></div>

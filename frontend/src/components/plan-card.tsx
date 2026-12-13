@@ -38,6 +38,7 @@ export function PlanCard({ plan, state = 'available', note, children }: { plan: 
         <div className="mt-3 grid grid-cols-2 gap-1.5 sm:gap-2">
           <Tile label="Contactos" value={String(parseInt(plan.contactsShort, 10))} />
           <Tile label="Imágenes" value={String(parseInt(plan.imagesShort, 10))} />
+          {plan.audios && <Tile label="Audios transcritos" value={String(plan.audios)} />}
           <Tile label="Soporte" value={SUPPORT[plan.id] || '—'} />
           <Tile label="Duración" value={trial ? '7 días' : '30 días'} />
         </div>

@@ -10,9 +10,10 @@ import { CalendarModule } from '../calendar/calendar.module';
 import { GoogleIntegrationModule } from '../integrations/google/google-integration.module';
 import { FollowupsModule } from '../followups/followups.module';
 import { ConversationControlModule } from '../conversations/conversation-control.module';
+import { AgentVideosModule } from '../agent-settings/agent-videos.module';
 
 @Module({
-  imports:[WhatsappModule,OpportunitiesModule,SalesPipelineModule,CalendarModule,GoogleIntegrationModule,FollowupsModule,ConversationControlModule],
+  imports:[WhatsappModule,OpportunitiesModule,SalesPipelineModule,CalendarModule,GoogleIntegrationModule,FollowupsModule,ConversationControlModule,AgentVideosModule],
   controllers: [LeadsController],
   providers: [LeadsService, LeadsRepository,ContactWorkspaceService],
 })

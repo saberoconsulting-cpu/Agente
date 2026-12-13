@@ -42,17 +42,26 @@ export class WhatsappEventQueue {
     return result.rowCount ?? 0;
   }
 
-  async claim(limit: number): Promise<QueuedEvent[]> {
+  async claim(limit: number, audioOnly?: boolean): Promise<QueuedEvent[]> {
     const result = await this.db.sharedQuery<QueuedEvent>(
       `with next as (
-         select id from whatsapp_event_queue
-         where (status = 'pending' and run_at <= now()) or (status = 'processing' and locked_until < now())
+         select id from whatsapp_event_queue candidate
+         where ((status = 'pending' and run_at <= now()) or (status = 'processing' and locked_until < now()))
+           and ($3::boolean is null or (coalesce(payload #>> '{value,messages,0,type}', '')='audio')=$3)
+           and not exists (
+             select 1 from whatsapp_event_queue earlier
+             where candidate.field='messages' and earlier.field='messages'
+               and earlier.status in ('pending','processing') and earlier.id<candidate.id
+               and earlier.phone_number_id=candidate.phone_number_id
+               and (candidate.payload #>> '{value,messages,0,type}'='audio' or earlier.payload #>> '{value,messages,0,type}'='audio')
+               and earlier.payload #>> '{value,messages,0,from}' = candidate.payload #>> '{value,messages,0,from}'
+           )
          order by run_at, id limit $1 for update skip locked)
        update whatsapp_event_queue q set status = 'processing', attempts = q.attempts + 1,
          locked_until = now() + make_interval(mins => $2)
        from next where q.id = next.id
        returning q.id::text, q.event_key, q.field, q.waba_id, q.phone_number_id, q.event_time::text, q.payload, q.attempts`,
-      [Math.min(Math.max(limit, 1), 200), LEASE_MINUTES]);
+      [Math.min(Math.max(limit, 1), 200), LEASE_MINUTES, audioOnly ?? null]);
     return result.rows;
   }
 

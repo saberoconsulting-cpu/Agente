@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
+import { AgentVideosService } from './agent-videos.service';
 
 export type UpdateAgentSettingsInput = {
   agent_name?: string;
@@ -29,7 +30,27 @@ export type UpsertPolicyInput = {
 
 @Injectable()
 export class AgentSettingsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, @Optional() private readonly videos?: AgentVideosService) {}
+
+  async replaceDetectedServices(companyId: string, input: { name: string; description: string }[]) {
+    if (!Array.isArray(input) || input.length < 1 || input.length > 20 || input.some(item =>
+      !item || typeof item.name !== 'string' || typeof item.description !== 'string' ||
+      !item.name.trim() || item.name.length > 100 || !item.description.trim() || item.description.length > 1000))
+      throw new BadRequestException('Revisa los servicios detectados.');
+    const names = input.map(item => item.name.trim().toLocaleLowerCase('es'));
+    if (new Set(names).size !== names.length) throw new BadRequestException('Hay servicios repetidos.');
+    return this.db.tenantLock(companyId, 'replace-services', async () => {
+      await this.db.query('begin');
+      try {
+        await this.db.query('delete from company_services where company_id=$1', [companyId]);
+        for (const item of input) await this.db.query(
+          'insert into company_services(company_id,name,description,active) values($1,$2,$3,true)',
+          [companyId,item.name.trim(),item.description.trim()]);
+        await this.db.query('commit');
+        return {saved:input.length};
+      } catch (error) { await this.db.query('rollback'); throw error; }
+    });
+  }
 
   async get(companyId: string) {
     const [settings, policies, services] = await Promise.all([
@@ -69,7 +90,7 @@ export class AgentSettingsService {
     return {
       company_id: companyId,
       settings: settingsRows[0] ? { ...settingsRows[0], scheduling_enabled: policies.rows.some(policy => policy.policy_key === 'scheduling_enabled' && policy.active && policy.policy_text === 'true'), catalog_enabled: policies.rows.some(policy => policy.policy_key === 'catalog_enabled' && policy.active && policy.policy_text === 'true') } : null,
-      policies: policies.rows,
+      policies: policies.rows.map(policy => policy.policy_key === 'agent_videos' ? { ...policy, policy_text: '[]' } : policy),
       services: services.rows,
     };
   }
@@ -168,6 +189,10 @@ export class AgentSettingsService {
   }
 
   async upsertPolicy(companyId: string, input: UpsertPolicyInput) {
+    if (input.policy_key === 'agent_videos') {
+      if (!this.videos) throw new ServiceUnavailableException('La biblioteca de videos no está disponible.');
+      return this.videos.replacePolicy(companyId, input.policy_text, input.active ?? true);
+    }
     if (input.id) {
       const result = await this.db.query(
         `update negotiation_policies

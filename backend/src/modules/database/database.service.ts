@@ -55,6 +55,10 @@ export class DatabaseService implements OnModuleDestroy {
     return this.advisoryLock(this.poolFor(companyId), `${companyId}:${conversationId}`, work);
   }
 
+  async tenantLock<T>(companyId: string, key: string, work: () => Promise<T>): Promise<T> {
+    return this.advisoryLock(this.poolFor(companyId), `${companyId}:tenant:${key}`, work);
+  }
+
   async sharedLock<T>(key: string, work: () => Promise<T>): Promise<T> {
     return this.advisoryLock(this.pool, key, work, true);
   }

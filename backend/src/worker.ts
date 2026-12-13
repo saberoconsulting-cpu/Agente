@@ -73,15 +73,17 @@ async function run() {
   const EVENT_LANES = Math.max(1, Number(process.env.WHATSAPP_EVENT_LANES || 4));
   const EVENT_CONCURRENCY = Number(process.env.WHATSAPP_EVENT_CONCURRENCY || 5);
   const replyGuard = app.get(WhatsappReplyGuard);
-  const lane = async () => {
+  // Keep ordinary messages and delivery receipts moving during CPU-bound recognition.
+  const lane = async (audioOnly = false) => {
     let busy = false;
     const run = async () => {
       if (busy) return;
       busy = true;
       try {
         let claimed: number;
-        do claimed = await whatsappEvents.drain(EVENT_BATCH, EVENT_CONCURRENCY);
-        while (claimed >= EVENT_BATCH);
+        const batch = audioOnly ? 1 : EVENT_BATCH;
+        do claimed = await whatsappEvents.drain(batch, audioOnly ? 1 : EVENT_CONCURRENCY, audioOnly);
+        while (claimed >= batch);
       } catch (error) {
         console.warn('WhatsApp event drain postponed', { error: error instanceof Error ? error.message : 'Unavailable' });
       } finally { busy = false; }
@@ -89,6 +91,8 @@ async function run() {
     setInterval(() => void run(), Number(process.env.WHATSAPP_EVENT_POLL_MS || 1000));
   };
   for (let index = 0; index < EVENT_LANES; index++) await lane();
+  await lane(true);
+  await lane(true);
   setInterval(() => void Promise.all([whatsappEvents.purge(), replyGuard.purge()]).catch(() => undefined), 6 * 3600 * 1000);
   await enqueueAll();
   await tick();

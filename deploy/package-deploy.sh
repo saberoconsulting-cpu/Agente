@@ -12,6 +12,10 @@ tar -czf "$OUT" \
   --exclude='.agents' \
   --exclude='.aws' \
   --exclude='deploy/*.tar.gz*' \
+  --exclude='deploy/voice-release' \
+  --exclude='deploy/whatsapp-release' \
+  --exclude='deploy/plan30-release' \
+  --exclude='backend/prisma/migrations/0008_crm_message_view' \
   --exclude='.next-dev*' \
   --exclude='.docker-config' \
   --exclude='*/.docker-config' \
