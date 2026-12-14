@@ -1,0 +1,3 @@
+backend/src/modules/sales-agent/videos.ts
+frontend/src/features/dashboard/message-text.tsx
+frontend/src/features/dashboard/voice-player.tsx

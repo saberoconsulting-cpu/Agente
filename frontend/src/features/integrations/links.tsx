@@ -7,6 +7,7 @@ import { Button, Panel, StatusPill } from '@/components/ui';
 import type { WhatsAppConnectResult, WhatsAppConnection, WhatsAppEmbeddedSignupConfig, WhatsAppNextAction, WhatsAppRecoveryCandidate, WhatsAppSignupMode } from '@/lib/integrations';
 import { useUnsavedChanges } from '@/components/action-confirmation';
 import { ImageReading } from './image-reading';
+import { TikTokMarketing } from './tiktok-marketing';
 
 /** Calendar queda a la vista pero sin conectar hasta que Google verifique la aplicación. Cambia a true para habilitarlo. */
 const CALENDAR_AVAILABLE=false;
@@ -378,6 +379,7 @@ export function Links({ companyId, pushLog, reload, googleConnectionResult: oaut
           </Panel>
         ))}
       </div>
+      <TikTokMarketing />
       <Panel>
         <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-slate-700"><h3 className="font-bold text-sabero-navy">Antes de conectar Google</h3><p>Drive permite usar los archivos que selecciones como conocimiento del agente. Sus fragmentos relevantes pueden enviarse a DeepSeek para redactar respuestas para tus clientes. Calendar permite consultar disponibilidad y crear reuniones confirmadas. Se conectan por separado y la conexión es opcional. Calendar estará disponible en unas 2 semanas; Drive ya se puede conectar.</p><p className="mt-2">Selecciona solo información autorizada para ese uso. Puedes revocar los permisos desde tu cuenta de Google; las copias ya indexadas se eliminan por separado. <a className="font-semibold text-sabero-electric underline" href="/privacy" target="_blank" rel="noopener noreferrer">Ver política de privacidad</a>.</p><label className="mt-3 flex items-start gap-3"><input className="mt-1" type="checkbox" checked={googleConsent} onChange={event=>setGoogleConsent(event.target.checked)}/><span>He leído y autorizo el uso descrito de los datos de Google para las funciones que active.</span></label></div>
         <section className="mb-5 space-y-3">

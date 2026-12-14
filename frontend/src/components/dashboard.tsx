@@ -193,6 +193,11 @@ export function DashboardApp({ onLogout }: { onLogout: () => void }) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.has('tiktok')) {
+      setView('links');
+      pushLog(params.get('tiktok') === 'connected' ? 'TikTok autorizó la conexión. Selecciona las cuentas publicitarias de tu empresa.' : 'TikTok no completó la autorización. Revisa la conexión e inténtalo de nuevo.');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
     if (params.get('view') === 'opportunities') {
       setView('opportunities');
       window.history.replaceState({}, '', window.location.pathname);

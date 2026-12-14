@@ -20,7 +20,7 @@ async function bootstrap() {
     credentials: true,
   });
   app.setGlobalPrefix('api/v1', {
-    exclude: [{ path: 'integrations/google/callback', method: RequestMethod.GET }],
+    exclude: [{ path: 'integrations/google/callback', method: RequestMethod.GET }, { path: 'auth/tiktok/callback', method: RequestMethod.GET }],
   });
   app.enableShutdownHooks();
 

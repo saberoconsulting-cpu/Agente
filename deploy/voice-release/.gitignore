@@ -1,0 +1,10 @@
+*.tgz
+*.sha256
+*.txt
+*.log
+!files.txt
+prueba/
+compose.test.yml
+original
+server
+local

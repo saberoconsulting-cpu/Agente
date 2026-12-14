@@ -31,6 +31,7 @@ import { PrismaModule } from '../infrastructure/prisma/prisma.module';
 import { PlatformModule } from './platform/platform.module';
 import { TenancyModule } from './tenancy/tenancy.module';
 import { PushModule } from './push/push.module';
+import { TikTokMarketingModule } from './integrations/tiktok/tiktok-marketing.module';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { PushModule } from './push/push.module';
     FollowupsModule,
     OpportunitiesModule,
     PushModule,
+    TikTokMarketingModule,
   ],
   controllers: [HealthController],
 })

@@ -41,6 +41,13 @@ echo === Comprobando salud ===
 curl -fsS https://agente.saberoconsulting.com/api/v1/health
 if errorlevel 1 exit /b 1
 echo.
+echo === Verificando retorno de TikTok ===
+curl -fsS -o NUL "https://agente.saberoconsulting.com/tiktok/complete?status=error"
+if errorlevel 1 (
+  echo ERROR: la pagina de retorno de TikTok no esta publicada.
+  exit /b 1
+)
+echo.
 echo === Verificando que la correccion de Google esta publicada ===
 curl -fsSI https://agente.saberoconsulting.com | findstr /i /c:"Cross-Origin-Opener-Policy: same-origin-allow-popups"
 if errorlevel 1 (

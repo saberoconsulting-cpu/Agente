@@ -1,0 +1,6 @@
+#!/bin/bash
+set -Eeuo pipefail
+cd /opt/sabero
+docker compose -f docker-compose.production.yml exec -T backend node -e 'const {Client}=require("pg");const c=new Client({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="false"?false:{rejectUnauthorized:false}});(async()=>{await c.connect();const r=await c.query("update whatsapp_event_queue set attempts=0,run_at=now() where phone_number_id=$1 and field=$2 and status=$3 and attempts>=4 and last_error like $4 returning id",["1582184058303296","messages","pending","%messages_inbound_event_id_fkey%"]);console.log("Eventos preparados para reintento:",r.rowCount);await c.end()})().catch(e=>{console.error(e.message);process.exit(1)})'
+sleep 8
+docker compose -f docker-compose.production.yml exec -T backend node -e 'const {Client}=require("pg");const c=new Client({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="false"?false:{rejectUnauthorized:false}});(async()=>{await c.connect();const r=await c.query("select status,attempts,count(*) as events,max(last_error) as error from whatsapp_event_queue where phone_number_id=$1 and field=$2 and created_at>now()-interval '\''48 hours'\'' group by status,attempts order by status,attempts",["1582184058303296","messages"]);console.log(r.rows);await c.end()})().catch(e=>{console.error(e.message);process.exit(1)})'
